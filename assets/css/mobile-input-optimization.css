@@ -1,0 +1,136 @@
+/* Mobile input improvements for booking, reminder and event dialogs. */
+@media (max-width: 640px) {
+  .dialog {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100vw;
+    max-width: none;
+    max-height: min(94dvh, 900px);
+    margin: 0;
+    padding: 0;
+    border-radius: 16px 16px 0 0;
+    overscroll-behavior: contain;
+  }
+
+  .dialog-wide,
+  .dialog-narrow {
+    width: 100vw;
+  }
+
+  .dialog-inner {
+    max-height: min(94dvh, 900px);
+  }
+
+  .dialog-head {
+    min-height: 60px;
+    padding: .75rem 1rem;
+  }
+
+  .dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: calc(94dvh - 4rem);
+    padding: .9rem 1rem 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dialog .form {
+    gap: 1rem;
+  }
+
+  .dialog .field-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .85rem;
+  }
+
+  .dialog .input {
+    min-height: 48px;
+    font-size: 16px;
+    scroll-margin-block: 1rem;
+  }
+
+  .dialog input[type="date"],
+  .dialog input[type="time"] {
+    width: 100%;
+    min-height: 52px;
+  }
+
+  .dialog textarea.input {
+    min-height: 120px;
+  }
+
+  .dialog .annual-editor {
+    min-height: 220px;
+    font-size: 16px;
+    scroll-margin-block: 1rem;
+  }
+
+  .dialog .btn,
+  .dialog .btn-small {
+    min-height: 44px;
+  }
+
+  .dialog .check {
+    min-height: 48px;
+    gap: .7rem;
+  }
+
+  .dialog .check input[type="checkbox"],
+  .dialog .resource-check input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+  }
+
+  .dialog .resource-checkboxes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .4rem;
+    max-height: 230px;
+  }
+
+  .dialog .resource-check {
+    min-height: 48px;
+    padding: .4rem .55rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .dialog .annual-editor-toolbar {
+    gap: .45rem;
+  }
+
+  .dialog .annual-editor-toolbar .btn {
+    flex: 1 1 6rem;
+    white-space: normal;
+  }
+
+  .dialog .dialog-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: .55rem;
+    margin: .5rem -1rem 0;
+    padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: 0 -4px 12px rgba(16, 24, 40, .08);
+  }
+
+  .dialog .dialog-actions .btn {
+    width: 100%;
+    min-height: 48px;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 380px) {
+  .dialog .dialog-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
