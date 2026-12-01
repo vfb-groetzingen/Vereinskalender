@@ -107,10 +107,10 @@ select.input { min-width: 180px; }
 .notice-error { background: var(--err-bg); border-color: #f1b5b5; color: #7a1f1f; }
 
 /* Raumkalender (Tag/Woche) */
-.cal-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; margin-bottom: 1.25rem; }
-.tg { display: flex; min-width: 0; }
+.cal-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; margin-bottom: 1.25rem; }
+.tg { display: flex; width: max-content; min-width: 100%; }
 .tg-axis { width: 56px; flex-shrink: 0; border-right: 1px solid var(--border); background: #fbfcfd; }
-.tg-cols { display: grid; grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); flex: 1; min-width: 0; }
+.tg-cols { display: grid; grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); flex: 0 0 auto; min-width: max-content; }
 .tg-col { border-right: 1px solid var(--border); min-width: 0; }
 .tg-col:last-child { border-right: 0; }
 .tg-col.is-today .tg-head { background: var(--primary-soft); }
@@ -245,7 +245,7 @@ textarea.input { resize: vertical; }
   .toolbar { gap: .5rem; }
   .range-label { min-width: 100%; order: -1; }
   .tg-cols { grid-template-columns: repeat(var(--cols), minmax(92px, 1fr)); }
-  .tg-cols { min-width: calc(var(--cols) * 92px); }
+  .tg-cols { min-width: max-content; }
   .tg-axis { width: 48px; }
   .tl-corner, .tl-label { width: 150px; min-width: 150px; }
   .field-row { grid-template-columns: 1fr; }
@@ -312,10 +312,10 @@ textarea.input { resize: vertical; }
 
 /* Jahresereignisse */
 .annual-hero { display: flex; justify-content: space-between; align-items: end; gap: 1rem; flex-wrap: wrap; }
-.annual-section { overflow: hidden; }
+.annual-section { min-width: 0; overflow: hidden; }
 .annual-toolbar { display: flex; align-items: center; gap: .65rem; margin-bottom: 1rem; }
 .annual-toolbar h2 { margin: 0 auto 0 0; text-transform: capitalize; }
-.annual-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
+.annual-calendar { display: grid; width: 100%; min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
 .annual-weekday { padding: .45rem .25rem; text-align: center; font-weight: 700; color: var(--muted); background: #f5f7fa; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .annual-day { min-height: 95px; min-width: 0; padding: .35rem; background: var(--surface); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .annual-day-empty { background: #f8fafc; }
@@ -464,6 +464,9 @@ textarea.input { resize: vertical; }
 
 /* Kombinierter Wochen-Zeitplan mit Ressourcenwahl und Druckansicht. */
 .combined-layout { display: block; }
+.combined-content-stack { display: flex; flex-direction: column; gap: .6rem; }
+.combined-calendar-section { order: 2; min-width: 0; }
+.combined-legend { order: 1; }
 .combined-filter { margin-bottom: .7rem; }
 .combined-filter .filter-box { padding: .65rem .85rem; }
 .combined-filter-group .check-list { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
@@ -479,14 +482,16 @@ textarea.input { resize: vertical; }
 .combined-legend h2 { font-size: 1rem; margin-bottom: .35rem; }
 .combined-legend ul { display: flex; flex-wrap: wrap; gap: .35rem .9rem; list-style: none; margin: 0; padding: 0; }
 .combined-legend li { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; }
-.combined-calendar-wrap { max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
-.combined-time-grid { min-width: 826px; }
-.combined-time-grid .tg-cols { grid-template-columns: repeat(7, minmax(110px, 1fr)); }
+.combined-calendar-wrap { display: block; width: 100%; max-width: 100%; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.combined-time-grid { width: max-content; min-width: max-content; }
+.combined-time-grid .tg-cols { flex: 0 0 auto; min-width: max-content; grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); }
 .combined-week-number { justify-content: center; font-weight: 700; color: var(--muted); }
 .combined-event { text-shadow: 0 1px 2px rgba(0,0,0,.35); }
 .combined-no-bookings { margin: 0; padding: .7rem 1rem; border-top: 1px solid var(--border); color: var(--muted); }
 @media (max-width: 800px) {
   .combined-layout { display: block; }
+  .combined-calendar-section { order: 0; }
+  .combined-legend { order: 1; }
   .combined-filter .check-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: .25rem .7rem; }
 }
 @page combined-plan { size: landscape; margin: 10mm; }
