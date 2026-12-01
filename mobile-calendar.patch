@@ -1,0 +1,137 @@
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -804,6 +804,7 @@
+   const blocks = LY.timeGridBlocks(segments, DS, HOUR_PX);
+   const hours = [...Array(DE - DS + 1)].map((_, i) => DS + i);
+   const height = (DE - DS) * HOUR_PX;
++  const minWidth = 56 + range.days.length * 110;
+   const byDay = range.days.map((_, dayIndex) => blocks.filter((block) => block.dayIndex === dayIndex));
+   const cols = range.days.map((day, dayIndex) => {
+     const dayMarkers = combinedCalendarEventsForDay(day, selectedIds);
+@@ -829,7 +830,7 @@
+       <div class="tg-body" data-date="${L.ymd(day)}" style="height:${height}px">${hours.map(() => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${events}</div>
+     </div>`;
+   }).join('');
+-  return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid" style="--cols:${range.days.length}">
++  return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid" style="--cols:${range.days.length};min-width:${minWidth}px">
+     <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((hour) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(hour).padStart(2, '0')}:00</div>`).join('')}</div></div>
+     <div class="tg-cols" style="grid-template-columns:repeat(${range.days.length},minmax(110px,1fr))">${cols}</div>
+   </div>${bookings.length || calendarMarkers.length ? '' : '<p class="combined-no-bookings">Keine Termine im gewählten Zeitraum für die ausgewählten Rubriken.</p>'}</div>`;
+@@ -862,8 +863,10 @@
+           <div class="btn-group" role="group" aria-label="Zeitraum">${['day','week','month'].map((v) => `<button type="button" class="btn ${S.combinedRange === v ? 'btn-active' : ''}" data-combined-range="${v}" aria-pressed="${S.combinedRange === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div>
+         </div>
+         <p class="combined-print-period">${S.combinedRange === 'week' ? `Woche ${String(isoWeekNumber(range.days[0])).padStart(2, '0')}: ` : ''}${esc(dateLabel)}</p>
+-        <section class="combined-legend" aria-label="Farblegende"><h2>Farblegende</h2><ul>${legend || '<li>Keine Rubriken ausgewählt</li>'}</ul></section>
+-        ${S.combinedRange === 'month' ? planMonthGrid(range, S.bookings, false) : combinedTimeGrid(range, visible)}
++        <div class="combined-content-stack">
++          <section class="combined-legend" aria-label="Farblegende"><h2>Farblegende</h2><ul>${legend || '<li>Keine Rubriken ausgewählt</li>'}</ul></section>
++          <div class="combined-calendar-section">${S.combinedRange === 'month' ? planMonthGrid(range, S.bookings, false) : combinedTimeGrid(range, visible)}</div>
++        </div>
+       </section>
+     </div>`;
+ 
+--- a/assets/js/annual-events.js
++++ b/assets/js/annual-events.js
+@@ -165,7 +165,7 @@
+   const cells = days.map((day, i) => `<div class="annual-day" data-date="${keys[i]}"><span class="annual-day-number">${day.getDate()}.${day.getMonth() + 1}.</span>${visible.filter(({ range }) => range.start <= keys[i] && range.end >= keys[i]).map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`).join('');
+   const title = annualView === 'day' ? start.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }) : `${days[0].toLocaleDateString('de-DE')} – ${days[6].toLocaleDateString('de-DE')}`;
+   const inputDate = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-${String(monthCursor.getDate()).padStart(2, '0')}`;
+-  app.innerHTML = `<section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div><div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section><section class="section annual-section"><div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(title)}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${inputDate}"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day','week','month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div><div class="annual-calendar annual-range-calendar" style="--annual-cols:${days.length}" role="grid">${days.map((day) => `<div class="annual-weekday">${day.toLocaleDateString('de-DE', { weekday: 'short' })}</div>`).join('')}${cells}</div><h2 class="annual-list-heading">Ereignisse im gewählten Zeitraum</h2>${visible.length ? `<ul class="annual-event-list">${visible.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse im gewählten Zeitraum.</p>'}</section><section class="section annual-error-panel"><div class="annual-error-head"><div><h2>Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div><div id="annual-errors-list"><p class="muted">Fehlerprotokoll wird geladen …</p></div></section>`;
++  app.innerHTML = `<section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div><div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section><section class="section annual-section"><div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(title)}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${inputDate}"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day','week','month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div><div class="annual-calendar annual-range-calendar" style="--annual-cols:${days.length};grid-template-columns:repeat(${days.length},minmax(0,1fr))" role="grid">${days.map((day) => `<div class="annual-weekday">${day.toLocaleDateString('de-DE', { weekday: 'short' })}</div>`).join('')}${cells}</div><h2 class="annual-list-heading">Ereignisse im gewählten Zeitraum</h2>${visible.length ? `<ul class="annual-event-list">${visible.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse im gewählten Zeitraum.</p>'}</section><section class="section annual-error-panel"><div class="annual-error-head"><div><h2>Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div><div id="annual-errors-list"><p class="muted">Fehlerprotokoll wird geladen …</p></div></section>`;
+   app.querySelector('#annual-prev').onclick = () => { monthCursor.setDate(monthCursor.getDate() - (annualView === 'day' ? 1 : 7)); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-next').onclick = () => { monthCursor.setDate(monthCursor.getDate() + (annualView === 'day' ? 1 : 7)); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(); drawCalendar(app, store, setNotice); };
+@@ -338,6 +338,7 @@
+       <input type="file" id="ae-image-file" accept="image/*" hidden><input type="file" id="ae-attach-file" accept="application/pdf,image/jpeg,image/png,image/webp" hidden>
+       <div class="field"><strong>Dateien des Ereignisses</strong><ul id="ae-assets" class="annual-assets"></ul><p id="ae-size" class="hint"></p></div>
+       <fieldset class="field annual-document-picker"><legend>Dokumente aus der Ablage</legend><div id="ae-library-documents">${documentOptions || '<p class="hint">Keine aktiven Dokumente in der Ablage.</p>'}</div><p class="hint">Ausgewählte Originale bleiben in der Ablage erhalten, auch wenn das Ereignis gelöscht wird. Gesamtlimit mit allen Anhängen: 5 MB.</p></fieldset>
++      <div class="field annual-internal-note"><label for="ae-notes">Interne Notiz</label><textarea id="ae-notes" class="input" rows="4" maxlength="1000" aria-describedby="ae-notes-hint" placeholder="Interne Hinweise zu diesem Ereignis oder dieser Erinnerung">${esc(event?.notes || '')}</textarea><p class="hint" id="ae-notes-hint">Nur im geschützten Verwaltungsbereich sichtbar. Diese Notiz wird separat gespeichert und nicht in E-Mails eingefügt.</p></div>
+       <label class="check"><input id="ae-active" type="checkbox" ${event?.active === false ? '' : 'checked'}> ${reminderMode ? 'Erinnerung aktiv – Masterfreigabe für den jährlichen Versand' : 'Ereignis aktiv – Masterfreigabe für automatische E-Mails'}</label>
+       ${event ? `<section class="annual-test-mail annual-individual-mail"><h3>Individuelle Nachricht versenden</h3><p class="hint">Der zuletzt gespeicherte Betreff und Nachrichtentext werden einmalig an alle gespeicherten Ereignis-Empfänger jeweils separat gesendet. Speichere Änderungen zuerst; das Ereignis muss aktiv sein.</p><button class="btn btn-small btn-primary" type="button" id="ae-send-individual">Individuelle Nachricht an alle senden</button><p id="ae-individual-status" class="hint" role="status" aria-live="polite"></p></section>` : ''}
+       ${event ? `<section class="annual-test-mail"><h3>Testmail versenden</h3><div class="field-row"><div class="field"><label for="ae-test-recipient">Test-Empfängeradresse</label><input id="ae-test-recipient" class="input" type="email" maxlength="254" placeholder="name@example.org"></div><div class="field annual-test-action"><span class="hint">Es wird der zuletzt gespeicherte Ereignisstand verwendet.</span><button class="btn btn-small btn-primary" type="button" id="ae-send-test">Testmail senden</button></div></div><p id="ae-test-status" class="hint" role="status" aria-live="polite"></p></section>` : '<p class="hint">Eine Testmail ist verfügbar, sobald das Ereignis gespeichert wurde.</p>'}
+@@ -599,6 +600,8 @@
+     const resourceIds = reminderMode ? [] : [...q('#ae-resource-list').querySelectorAll('[data-event-resource]:checked')].map((input) => input.dataset.eventResource);
+     const categoryId = reminderMode ? null : q('#ae-category').value;
+     const body = safeHtml(q('#ae-body').innerHTML);
++    const notes = q('#ae-notes').value.trim();
++    if (notes.length > 1000) return msg('Die interne Notiz darf höchstens 1000 Zeichen enthalten.');
+     const recurrence = reminderMode ? 'annual' : q('#ae-recurrence').value;
+     if (!title || !subject || !date || !endDate || !body.replace(/<[^>]*>/g, '').trim()) return msg(reminderMode ? 'Bitte Erinnerungsname, Mailversandzeitpunkt, Betreff und Nachricht ausfüllen.' : 'Bitte Name, Start- und Enddatum, Betreff und Nachricht ausfüllen.');
+     if (recurrence === 'once' && endDate < date) return msg('Das Enddatum darf nicht vor dem Startdatum liegen.');
+@@ -623,7 +626,7 @@
+         event_end_date: recurrence === 'once' ? endDate : null,
+         event_month: month, event_day: day,
+         event_end_month: reminderMode ? month : endMonth, event_end_day: reminderMode ? day : endDay,
+-        recipients: emails, subject, body_html: body,
++        recipients: emails, subject, body_html: body, notes: notes || null,
+         resource_ids: resourceIds, category_id: reminderMode ? null : categoryId,
+         assets, document_ids: documentIds, sender_profile_id: profile.id,
+         sender_display_name: profile.display_name, reply_to_email: profile.reply_to,
+--- a/assets/css/style.css
++++ b/assets/css/style.css
+@@ -107,10 +107,10 @@
+ .notice-error { background: var(--err-bg); border-color: #f1b5b5; color: #7a1f1f; }
+ 
+ /* Raumkalender (Tag/Woche) */
+-.cal-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; margin-bottom: 1.25rem; }
+-.tg { display: flex; min-width: 0; }
++.cal-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; margin-bottom: 1.25rem; }
++.tg { display: flex; width: max-content; min-width: 100%; }
+ .tg-axis { width: 56px; flex-shrink: 0; border-right: 1px solid var(--border); background: #fbfcfd; }
+-.tg-cols { display: grid; grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); flex: 1; min-width: 0; }
++.tg-cols { display: grid; grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); flex: 0 0 auto; min-width: max-content; }
+ .tg-col { border-right: 1px solid var(--border); min-width: 0; }
+ .tg-col:last-child { border-right: 0; }
+ .tg-col.is-today .tg-head { background: var(--primary-soft); }
+@@ -245,7 +245,7 @@
+   .toolbar { gap: .5rem; }
+   .range-label { min-width: 100%; order: -1; }
+   .tg-cols { grid-template-columns: repeat(var(--cols), minmax(92px, 1fr)); }
+-  .tg-cols { min-width: calc(var(--cols) * 92px); }
++  .tg-cols { min-width: max-content; }
+   .tg-axis { width: 48px; }
+   .tl-corner, .tl-label { width: 150px; min-width: 150px; }
+   .field-row { grid-template-columns: 1fr; }
+@@ -312,10 +312,10 @@
+ 
+ /* Jahresereignisse */
+ .annual-hero { display: flex; justify-content: space-between; align-items: end; gap: 1rem; flex-wrap: wrap; }
+-.annual-section { overflow: hidden; }
++.annual-section { min-width: 0; overflow: hidden; }
+ .annual-toolbar { display: flex; align-items: center; gap: .65rem; margin-bottom: 1rem; }
+ .annual-toolbar h2 { margin: 0 auto 0 0; text-transform: capitalize; }
+-.annual-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
++.annual-calendar { display: grid; width: 100%; min-width: 0; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
+ .annual-weekday { padding: .45rem .25rem; text-align: center; font-weight: 700; color: var(--muted); background: #f5f7fa; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+ .annual-day { min-height: 95px; min-width: 0; padding: .35rem; background: var(--surface); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+ .annual-day-empty { background: #f8fafc; }
+@@ -464,6 +464,9 @@
+ 
+ /* Kombinierter Wochen-Zeitplan mit Ressourcenwahl und Druckansicht. */
+ .combined-layout { display: block; }
++.combined-content-stack { display: flex; flex-direction: column; gap: .6rem; }
++.combined-calendar-section { order: 2; min-width: 0; }
++.combined-legend { order: 1; }
+ .combined-filter { margin-bottom: .7rem; }
+ .combined-filter .filter-box { padding: .65rem .85rem; }
+ .combined-filter-group .check-list { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+@@ -479,14 +482,16 @@
+ .combined-legend h2 { font-size: 1rem; margin-bottom: .35rem; }
+ .combined-legend ul { display: flex; flex-wrap: wrap; gap: .35rem .9rem; list-style: none; margin: 0; padding: 0; }
+ .combined-legend li { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; }
+-.combined-calendar-wrap { max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+-.combined-time-grid { min-width: 826px; }
+-.combined-time-grid .tg-cols { grid-template-columns: repeat(7, minmax(110px, 1fr)); }
++.combined-calendar-wrap { display: block; width: 100%; max-width: 100%; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
++.combined-time-grid { width: max-content; min-width: max-content; }
++.combined-time-grid .tg-cols { flex: 0 0 auto; min-width: max-content; grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); }
+ .combined-week-number { justify-content: center; font-weight: 700; color: var(--muted); }
+ .combined-event { text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+ .combined-no-bookings { margin: 0; padding: .7rem 1rem; border-top: 1px solid var(--border); color: var(--muted); }
+ @media (max-width: 800px) {
+   .combined-layout { display: block; }
++  .combined-calendar-section { order: 0; }
++  .combined-legend { order: 1; }
+   .combined-filter .check-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: .25rem .7rem; }
+ }
+ @page combined-plan { size: landscape; margin: 10mm; }
