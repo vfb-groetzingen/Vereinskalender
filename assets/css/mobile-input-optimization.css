@@ -1,5 +1,103 @@
-/* Mobile input improvements for booking, reminder and event dialogs. */
+/* Mobile navigation, calendar agendas and input improvements. */
+.mobile-agenda-view { display: none; }
+
 @media (max-width: 640px) {
+  .nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .25rem;
+    width: 100%;
+    min-width: 0;
+  }
+  .nav a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: .45rem .5rem;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .nav a:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .auth { width: 100%; flex-wrap: wrap; }
+
+  .page-head { align-items: stretch; }
+  .page-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .page-actions .btn { min-width: 0; min-height: 44px; white-space: normal; }
+  .qr-downloads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .qr-downloads .btn { min-width: 0; white-space: normal; }
+
+  .toolbar { align-items: stretch; }
+  .toolbar > .btn-group { flex: 1 1 100%; }
+  .toolbar > .btn-group .btn { flex: 1 1 0; min-width: 0; white-space: normal; }
+  .toolbar .date-pick, .toolbar .date-pick .input { width: 100%; min-width: 0; }
+
+  /* Replace wide grids and timelines with touch-friendly agenda cards. */
+  .cal-wrap,
+  .plan-main .week-board,
+  .plan-main .timeline,
+  .plan-main .plan-month-grid,
+  .combined-calendar-wrap { display: none !important; }
+  .mobile-agenda-view { display: block; }
+  .mobile-agenda { display: grid; gap: .75rem; }
+  .mobile-agenda-day {
+    min-width: 0;
+    padding: .75rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+  .mobile-agenda-day h2 { margin: 0 0 .45rem; font-size: 1rem; }
+  .mobile-agenda-list { display: grid; gap: .45rem; list-style: none; margin: 0; padding: 0; }
+  .mobile-agenda-item {
+    display: grid;
+    grid-template-columns: minmax(5.5rem, auto) .3rem minmax(0, 1fr);
+    align-items: start;
+    gap: .55rem;
+    width: 100%;
+    min-height: 56px;
+    padding: .65rem;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--agenda-accent, var(--primary));
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mobile-agenda-item:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .mobile-agenda-time { font-size: .82rem; font-weight: 700; white-space: normal; }
+  .mobile-agenda-swatch { display: none; }
+  .mobile-agenda-copy { display: grid; min-width: 0; gap: .15rem; }
+  .mobile-agenda-copy strong { overflow-wrap: anywhere; }
+  .mobile-agenda-copy small { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+
+  /* The event list is more readable than a seven-column calendar on a phone. */
+  .annual-calendar { display: none; }
+  .annual-section > .hint { display: none; }
+  .annual-list-heading { margin-top: .5rem; }
+  .annual-event-list { display: grid; gap: .5rem; }
+  .annual-event-list li {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .25rem;
+    padding: .65rem .75rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .annual-event-list li .link-btn { min-height: 44px; text-align: left; font-weight: 600; }
+
+  /* Keep editing dialogs usable when the on-screen keyboard is open. */
   .dialog {
     position: fixed;
     inset: auto 0 0;
@@ -11,21 +109,9 @@
     border-radius: 16px 16px 0 0;
     overscroll-behavior: contain;
   }
-
-  .dialog-wide,
-  .dialog-narrow {
-    width: 100vw;
-  }
-
-  .dialog-inner {
-    max-height: min(94dvh, 900px);
-  }
-
-  .dialog-head {
-    min-height: 60px;
-    padding: .75rem 1rem;
-  }
-
+  .dialog-wide, .dialog-narrow { width: 100vw; }
+  .dialog-inner { max-height: min(94dvh, 900px); }
+  .dialog-head { min-height: 60px; padding: .75rem 1rem; }
   .dialog-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -36,78 +122,19 @@
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
-
-  .dialog .form {
-    gap: 1rem;
-  }
-
-  .dialog .field-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: .85rem;
-  }
-
-  .dialog .input {
-    min-height: 48px;
-    font-size: 16px;
-    scroll-margin-block: 1rem;
-  }
-
-  .dialog input[type="date"],
-  .dialog input[type="time"] {
-    width: 100%;
-    min-height: 52px;
-  }
-
-  .dialog textarea.input {
-    min-height: 120px;
-  }
-
-  .dialog .annual-editor {
-    min-height: 220px;
-    font-size: 16px;
-    scroll-margin-block: 1rem;
-  }
-
-  .dialog .btn,
-  .dialog .btn-small {
-    min-height: 44px;
-  }
-
-  .dialog .check {
-    min-height: 48px;
-    gap: .7rem;
-  }
-
-  .dialog .check input[type="checkbox"],
-  .dialog .resource-check input[type="checkbox"] {
-    width: 24px;
-    height: 24px;
-    flex: 0 0 24px;
-  }
-
-  .dialog .resource-checkboxes {
-    grid-template-columns: minmax(0, 1fr);
-    gap: .4rem;
-    max-height: 230px;
-  }
-
-  .dialog .resource-check {
-    min-height: 48px;
-    padding: .4rem .55rem;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-  }
-
-  .dialog .annual-editor-toolbar {
-    gap: .45rem;
-  }
-
-  .dialog .annual-editor-toolbar .btn {
-    flex: 1 1 6rem;
-    white-space: normal;
-  }
-
+  .dialog .form { gap: 1rem; }
+  .dialog .field-row { grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+  .dialog .input { min-height: 48px; font-size: 16px; scroll-margin-block: 1rem; }
+  .dialog input[type="date"], .dialog input[type="time"] { width: 100%; min-height: 52px; }
+  .dialog textarea.input { min-height: 120px; }
+  .dialog .annual-editor { min-height: 220px; font-size: 16px; scroll-margin-block: 1rem; }
+  .dialog .btn, .dialog .btn-small { min-height: 44px; }
+  .dialog .check { min-height: 48px; gap: .7rem; }
+  .dialog .check input[type="checkbox"], .dialog .resource-check input[type="checkbox"] { width: 24px; height: 24px; flex: 0 0 24px; }
+  .dialog .resource-checkboxes { grid-template-columns: minmax(0, 1fr); gap: .4rem; max-height: 230px; }
+  .dialog .resource-check { min-height: 48px; padding: .4rem .55rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .dialog .annual-editor-toolbar { gap: .45rem; }
+  .dialog .annual-editor-toolbar .btn { flex: 1 1 6rem; white-space: normal; }
   .dialog .dialog-actions {
     position: sticky;
     bottom: 0;
@@ -121,16 +148,10 @@
     background: var(--surface);
     box-shadow: 0 -4px 12px rgba(16, 24, 40, .08);
   }
-
-  .dialog .dialog-actions .btn {
-    width: 100%;
-    min-height: 48px;
-    white-space: normal;
-  }
+  .dialog .dialog-actions .btn { width: 100%; min-height: 48px; white-space: normal; }
+  .table-wrap { -webkit-overflow-scrolling: touch; }
 }
 
 @media (max-width: 380px) {
-  .dialog .dialog-actions {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .dialog .dialog-actions { grid-template-columns: minmax(0, 1fr); }
 }
