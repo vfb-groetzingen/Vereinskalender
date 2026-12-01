@@ -1,0 +1,138 @@
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -17,6 +17,7 @@
+ const $ = (s, r = document) => r.querySelector(s);
+ const esc = L.escapeHtml;
+ const app = $('#app');
++const MOBILE_AT_LOAD = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches;
+ const newUuid = () => globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+   const r = Math.random() * 16 | 0;
+   return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+@@ -30,9 +31,9 @@
+   categories: [],
+   bookings: [],
+   futureList: [],
+-  roomView: 'week',
++  roomView: MOBILE_AT_LOAD ? 'day' : 'week',
+   roomAnchor: new Date(),
+-  planRange: 'week',
++  planRange: MOBILE_AT_LOAD ? 'day' : 'week',
+   planAnchor: new Date(),
+   hiddenRes: new Set(),
+   catFilter: '',
+@@ -394,6 +395,49 @@
+   return { from: f, to: L.addDays(f, 7), days: [...Array(7)].map((_, i) => L.addDays(f, i)) };
+ }
+ 
++function mobileAgenda(range, bookings, resources, categoryFilter = '') {
++  const resourceById = new Map(resources.map((resource) => [resource.id, resource]));
++  const days = range.days.filter((day) => !Number.isInteger(range.month) || day.getMonth() === range.month);
++  const daySections = days.map((day) => {
++    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate());
++    const dayEnd = L.addDays(dayStart, 1);
++    const entries = new Map();
++    for (const booking of bookings) {
++      const resource = resourceById.get(booking.resource_id);
++      if (!resource || (categoryFilter && booking.category_id !== categoryFilter)) continue;
++      const starts = new Date(booking.starts_at);
++      const ends = new Date(booking.ends_at);
++      if (!Number.isFinite(starts.getTime()) || !Number.isFinite(ends.getTime()) || ends <= dayStart || starts >= dayEnd) continue;
++      let entry = entries.get(booking.id);
++      if (!entry) {
++        entry = { booking, resources: new Map() };
++        entries.set(booking.id, entry);
++      }
++      entry.resources.set(resource.id, resource);
++    }
++    const items = [...entries.values()].sort((a, b) => new Date(a.booking.starts_at) - new Date(b.booking.starts_at));
++    if (!items.length) return '';
++    const itemHtml = items.map(({ booking, resources: itemResources }) => {
++      const start = new Date(booking.starts_at);
++      const end = new Date(booking.ends_at);
++      const timeLabel = start <= dayStart && end >= dayEnd
++        ? 'Ganztägig'
++        : `${start < dayStart ? 'Fortsetzung' : hhmm(start)}–${end > dayEnd ? 'Tagesende' : hhmm(end)}`;
++      const resourceNames = [...itemResources.values()].map((resource) => resource.name).join(', ');
++      const color = [...itemResources.values()][0]?.color || '#4a5568';
++      const categoryName = catById(booking.category_id)?.name;
++      const detail = [resourceNames, categoryName].filter(Boolean).join(' · ');
++      return `<li><button type="button" class="mobile-agenda-item" data-id="${esc(booking.id)}" style="--agenda-accent:${esc(color)}" aria-label="${esc(booking.title)}, ${esc(timeLabel)}, ${esc(detail)}">
++        <time class="mobile-agenda-time" datetime="${esc(booking.starts_at)}">${esc(timeLabel)}</time>
++        <span class="mobile-agenda-swatch" aria-hidden="true"></span>
++        <span class="mobile-agenda-copy"><strong>${esc(booking.title)}</strong><small>${esc(detail)}</small></span>
++      </button></li>`;
++    }).join('');
++    return `<section class="mobile-agenda-day"><h2><time datetime="${L.ymd(day)}">${esc(dayLong(day))}</time></h2><ul class="mobile-agenda-list">${itemHtml}</ul></section>`;
++  }).filter(Boolean).join('');
++  return `<div class="mobile-agenda">${daySections || '<p class="empty">Keine Termine in diesem Zeitraum.</p>'}</div>`;
++}
++
+ // ---------- Raumseite ----------
+ async function renderRoom(res) {
+   const range = roomRange();
+@@ -437,6 +481,7 @@
+     <div class="cal-wrap">
+       ${S.roomView === 'month' ? monthGrid(range, mine) : timeGrid(range, mine)}
+     </div>
++    <div class="mobile-agenda-view">${mobileAgenda(range, mine, [res])}</div>
+     ${isEditor() ? '<p class="hint calendar-create-hint">Tipp: Doppelklick oder Rechtsklick auf eine freie Kalenderfläche legt einen Termin an. Im Zeitraster wird die angeklickte Uhrzeit übernommen.</p>' : ''}
+     <section class="section">
+       <h2>Aktuelle und kommende Termine</h2>
+@@ -562,6 +607,7 @@
+     S.roomAnchor = new Date(y, m - 1, d); S.roomView = 'day'; render();
+   });
+   document.querySelectorAll('.event, .chip-ev').forEach((b) => b.onclick = () => openDetail(b.dataset.id));
++  document.querySelectorAll('.mobile-agenda-item').forEach((b) => b.onclick = () => openDetail(b.dataset.id));
+   document.querySelectorAll('.table button[data-id]').forEach((b) => b.onclick = () => openDetail(b.dataset.id, true));
+   bindCalendarCreate('.tg-body', (event, surface) => {
+     const col = surface.closest('.tg-col');
+@@ -730,6 +776,7 @@
+         <p class="combined-print-period">Woche ${String(isoWeekNumber(range.days[0])).padStart(2, '0')}: ${esc(dateLabel)}</p>
+         <section class="combined-legend" aria-label="Farblegende"><h2>Farblegende</h2><ul>${legend || '<li>Keine Rubriken ausgewählt</li>'}</ul></section>
+         ${combinedTimeGrid(range, visible)}
++        <div class="mobile-agenda-view">${mobileAgenda(range, S.bookings, visible)}</div>
+       </section>
+     </div>`;
+ 
+@@ -764,6 +811,7 @@
+   $('#combined-show-all').onclick = () => { S.hiddenRes.clear(); render(); };
+   $('#combined-hide-all').onclick = () => { S.resources.forEach((resource) => S.hiddenRes.add(resource.id)); render(); };
+   document.querySelectorAll('.combined-event').forEach((button) => button.onclick = () => openDetail(button.dataset.id));
++  document.querySelectorAll('.mobile-agenda-item').forEach((button) => button.onclick = () => openDetail(button.dataset.id));
+ }
+ 
+ // ---------- Belegungsplan ----------
+@@ -789,7 +837,8 @@
+         <section class="filter-box"><h2><label for="cat-filter">Kategorie</label></h2><select id="cat-filter" class="input"><option value="">Alle Kategorien</option>${S.categories.map((c) => `<option value="${esc(c.id)}" ${S.catFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></section>
+       </aside><section class="plan-main">
+         <div class="toolbar" role="toolbar" aria-label="Zeitraum steuern"><div class="btn-group"><button type="button" class="btn" id="p-prev" aria-label="Zurück">‹</button><button type="button" class="btn" id="p-today">Heute</button><button type="button" class="btn" id="p-next" aria-label="Weiter">›</button></div><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="p-date" class="input" value="${L.ymd(S.planAnchor)}"></label><p class="range-label" aria-live="polite">${esc(monthLabel(S.planAnchor))}</p><div class="btn-group" role="group" aria-label="Zeitraum">${['day','week','month'].map((v) => `<button type="button" class="btn ${S.planRange === v ? 'btn-active' : ''}" data-prange="${v}" aria-pressed="${S.planRange === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div>
+-        ${planMonthGrid(range, S.bookings)}</section></div>`;
++        ${planMonthGrid(range, S.bookings)}
++        <div class="mobile-agenda-view">${mobileAgenda(range, S.bookings, S.resources.filter((r) => !S.hiddenRes.has(r.id)), S.catFilter)}</div></section></div>`;
+     bindPlan();
+     return;
+   }
+@@ -835,6 +884,7 @@
+             <div class="btn-group" role="group" aria-label="Zeitraum">${['day','week','month'].map((v) => `<button type="button" class="btn ${S.planRange === v ? 'btn-active' : ''}" data-prange="${v}" aria-pressed="${S.planRange === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div>
+           </div>
+           ${planWeekBoard(range, groups)}
++          <div class="mobile-agenda-view">${mobileAgenda(range, S.bookings, visible, S.catFilter)}</div>
+         </section>
+       </div>`;
+     bindPlan();
+@@ -930,6 +980,7 @@
+           </div>
+           ${rowsHtml || '<p class="empty">Alle Rubriken sind ausgeblendet. Bitte links mindestens eine Rubrik einblenden.</p>'}
+         </div>
++        <div class="mobile-agenda-view">${mobileAgenda(range, S.bookings, visible, S.catFilter)}</div>
+       </section>
+     </div>`;
+   bindPlan();
+@@ -955,6 +1006,7 @@
+   $('#hide-all').onclick = () => { S.resources.forEach((r) => S.hiddenRes.add(r.id)); render(); };
+   $('#cat-filter').onchange = (e) => { S.catFilter = e.target.value; render(); };
+   document.querySelectorAll('.bar, .plan-month-event, .week-booking').forEach((b) => b.onclick = () => openDetail(b.dataset.id));
++  document.querySelectorAll('.mobile-agenda-item').forEach((b) => b.onclick = () => openDetail(b.dataset.id));
+   document.querySelectorAll('[data-plan-goto]').forEach((b) => b.onclick = () => { const [y, m, d] = b.dataset.planGoto.split('-').map(Number); S.planAnchor = new Date(y, m - 1, d); S.planRange = 'day'; render(); });
+   bindCalendarCreate('.week-day-cell', (event, cell) => ({
+     resource_id: cell.dataset.resourceId, date: L.parseISODate(cell.dataset.date), startTime: '17:00'
