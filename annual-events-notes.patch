@@ -1,0 +1,28 @@
+--- a/assets/js/annual-events.js
++++ b/assets/js/annual-events.js
+@@ -338,6 +338,7 @@
+       <input type="file" id="ae-image-file" accept="image/*" hidden><input type="file" id="ae-attach-file" accept="application/pdf,image/jpeg,image/png,image/webp" hidden>
+       <div class="field"><strong>Dateien des Ereignisses</strong><ul id="ae-assets" class="annual-assets"></ul><p id="ae-size" class="hint"></p></div>
+       <fieldset class="field annual-document-picker"><legend>Dokumente aus der Ablage</legend><div id="ae-library-documents">${documentOptions || '<p class="hint">Keine aktiven Dokumente in der Ablage.</p>'}</div><p class="hint">Ausgewählte Originale bleiben in der Ablage erhalten, auch wenn das Ereignis gelöscht wird. Gesamtlimit mit allen Anhängen: 5 MB.</p></fieldset>
++      <div class="field annual-internal-note"><label for="ae-notes">Interne Notiz</label><textarea id="ae-notes" class="input" rows="4" maxlength="1000" aria-describedby="ae-notes-hint" placeholder="Interne Hinweise zu diesem Ereignis oder dieser Erinnerung">${esc(event?.notes || '')}</textarea><p class="hint" id="ae-notes-hint">Nur im geschützten Verwaltungsbereich sichtbar. Diese Notiz wird separat gespeichert und nicht in E-Mails eingefügt.</p></div>
+       <label class="check"><input id="ae-active" type="checkbox" ${event?.active === false ? '' : 'checked'}> ${reminderMode ? 'Erinnerung aktiv – Masterfreigabe für den jährlichen Versand' : 'Ereignis aktiv – Masterfreigabe für automatische E-Mails'}</label>
+       ${event ? `<section class="annual-test-mail annual-individual-mail"><h3>Individuelle Nachricht versenden</h3><p class="hint">Der zuletzt gespeicherte Betreff und Nachrichtentext werden einmalig an alle gespeicherten Ereignis-Empfänger jeweils separat gesendet. Speichere Änderungen zuerst; das Ereignis muss aktiv sein.</p><button class="btn btn-small btn-primary" type="button" id="ae-send-individual">Individuelle Nachricht an alle senden</button><p id="ae-individual-status" class="hint" role="status" aria-live="polite"></p></section>` : ''}
+       ${event ? `<section class="annual-test-mail"><h3>Testmail versenden</h3><div class="field-row"><div class="field"><label for="ae-test-recipient">Test-Empfängeradresse</label><input id="ae-test-recipient" class="input" type="email" maxlength="254" placeholder="name@example.org"></div><div class="field annual-test-action"><span class="hint">Es wird der zuletzt gespeicherte Ereignisstand verwendet.</span><button class="btn btn-small btn-primary" type="button" id="ae-send-test">Testmail senden</button></div></div><p id="ae-test-status" class="hint" role="status" aria-live="polite"></p></section>` : '<p class="hint">Eine Testmail ist verfügbar, sobald das Ereignis gespeichert wurde.</p>'}
+@@ -599,6 +600,8 @@
+     const resourceIds = reminderMode ? [] : [...q('#ae-resource-list').querySelectorAll('[data-event-resource]:checked')].map((input) => input.dataset.eventResource);
+     const categoryId = reminderMode ? null : q('#ae-category').value;
+     const body = safeHtml(q('#ae-body').innerHTML);
++    const notes = q('#ae-notes').value.trim();
++    if (notes.length > 1000) return msg('Die interne Notiz darf höchstens 1000 Zeichen enthalten.');
+     const recurrence = reminderMode ? 'annual' : q('#ae-recurrence').value;
+     if (!title || !subject || !date || !endDate || !body.replace(/<[^>]*>/g, '').trim()) return msg(reminderMode ? 'Bitte Erinnerungsname, Mailversandzeitpunkt, Betreff und Nachricht ausfüllen.' : 'Bitte Name, Start- und Enddatum, Betreff und Nachricht ausfüllen.');
+     if (recurrence === 'once' && endDate < date) return msg('Das Enddatum darf nicht vor dem Startdatum liegen.');
+@@ -623,7 +626,7 @@
+         event_end_date: recurrence === 'once' ? endDate : null,
+         event_month: month, event_day: day,
+         event_end_month: reminderMode ? month : endMonth, event_end_day: reminderMode ? day : endDay,
+-        recipients: emails, subject, body_html: body,
++        recipients: emails, subject, body_html: body, notes: notes || null,
+         resource_ids: resourceIds, category_id: reminderMode ? null : categoryId,
+         assets, document_ids: documentIds, sender_profile_id: profile.id,
+         sender_display_name: profile.display_name, reply_to_email: profile.reply_to,
