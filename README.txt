@@ -1,22 +1,30 @@
-Vereinskalender - mobile Eingabeoptimierung
+Vereinskalender - weitere Handy-Optimierungen
 
-Enthaltene Datei:
-  assets/css/mobile-input-optimization.css
+Inhalt:
+- assets/css/mobile-input-optimization.css
+- assets/js/app.js.patch
 
-Einbau:
-1. Die CSS-Datei nach assets/css/mobile-input-optimization.css im Repository kopieren.
-2. In der Datei index.html direkt nach dem bestehenden Stylesheet-Link fuer
-   assets/css/style.css diese Zeile ergaenzen:
+Uebernahme:
+1. Die CSS-Datei nach assets/css/mobile-input-optimization.css kopieren und die
+   bisherige mobile CSS-Datei damit ersetzen.
+2. Den App-Patch aus dem Repository-Hauptverzeichnis anwenden:
+   git apply assets/js/app.js.patch
+3. Die aktuelle index.html muss diesen Link enthalten:
    <link rel="stylesheet" href="assets/css/mobile-input-optimization.css">
-3. Beide Aenderungen committen und auf main veroeffentlichen.
+   Ist er nicht vorhanden, direkt nach style.css einfuegen.
+4. Aenderungen committen und auf main veroeffentlichen.
 
-Wirkung:
-- Buchungs- und Ereignisdialoge werden auf kleinen Bildschirmen zu einer
-  gut erreichbaren unteren Eingabeflaeche.
-- Speichern/Abbrechen bleiben beim Scrollen erreichbar.
-- Datums- und Zeitfelder, Auswahlfelder, Checkboxen und Schaltflaechen erhalten
-  groessere Touch-Flaechen; native Datum-/Zeitwaehler bleiben erhalten.
-- Die Anpassungen greifen nur bis 640 px Bildschirmbreite; Desktop bleibt gleich.
-- Es sind keine Datenbank- oder Supabase-Aenderungen erforderlich.
+Was sich aendert:
+- Navigation bricht auf Handys in gut antippbare Zeilen um.
+- Raumkalender und Belegungsplan starten auf Handys in der Tagesansicht.
+- Raumkalender, Belegungsplan und Gesamtbelegungsplan zeigen auf Handys eine
+  nach Tagen gruppierte Terminliste statt breiter Raster; Termine bleiben
+  anklickbar und oeffnen dieselben Details wie bisher.
+- Die Ereignisverwaltung zeigt auf Handys die vorhandene Ereignisliste statt
+  des engen Sieben-Spalten-Kalenders.
+- Desktop-Raster und Desktop-Standardansichten bleiben unveraendert.
 
-Die Dateien sind ein Patchpaket und wurden nicht direkt in GitHub eingespielt.
+Der JavaScript-Patch wurde gegen die im Gespraech vorhandene vollstaendige
+Projektversion erstellt. Falls assets/js/app.js seitdem staerker geaendert wurde,
+Patch zuerst mit git apply --check pruefen und nicht durch eine alte app.js
+ersetzen.
