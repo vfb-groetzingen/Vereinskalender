@@ -1,13 +1,9 @@
-# Mobile Safari: Kalenderansichten
+# Links für Mehrfachressourcen im Termin-Änderungsprotokoll
 
-## Änderungen
-- Tag-/Wochenraster im Gesamtbelegungsplan stehen auf schmalen Displays vor der langen Farblegende.
-- Die Mindestbreite des Gesamtzeitgitters richtet sich nach der Anzahl angezeigter Tage; die Woche bleibt horizontal wischbar.
-- Kalender-Scroller erhalten iOS-Touch-Scrolling; eine CSS-Kalkulation mit Multiplikation wurde durch intrinsische Breite ersetzt.
-- Jahresereignis-Tag-/Wochenraster erhalten ihre Spaltenzahl explizit, statt sie in Safari aus einer CSS-Variable in `repeat()` abzuleiten.
-- Die bereits ergänzte interne Notiz für Ereignisse und Erinnerungen bleibt enthalten.
+## Geänderte Datei
+Nur `assets/js/app.js`. Es sind keine SQL- oder CSS-Änderungen erforderlich.
 
-## Einspielen
-Die enthaltenen Dateien ersetzen die entsprechenden Dateien unter `assets/js/` und `assets/css/`. Danach GitHub Pages neu veröffentlichen und auf dem iPhone Tag, Woche und Ereigniskalender testen.
+Buchungen mit einer Ressource behalten den bisherigen Link „Kalenderwoche öffnen“. Bei Buchungen mit mehreren Ressourcen wird für jede Ressource ein eigener, beschrifteter Link zur jeweiligen Kalenderwoche angezeigt. Gelöschte Buchungen verwenden weiterhin den letzten gespeicherten Stand; Einträge ohne gültiges Datum oder verfügbaren Kalender erhalten keinen Link.
 
-Die JavaScript-Syntax und CSS-Struktur sind geprüft; eine physische iPhone-/Safari-Ausführung war hier nicht möglich.
+## Anwenden
+Im Projekt `assets/js/app.js` mit der enthaltenen Datei aktualisieren. Wenn die Datei bereits lokal geändert wurde, stattdessen den Unified Diff aus `patch/` auf diese Datei anwenden, damit andere Änderungen erhalten bleiben.
