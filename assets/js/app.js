@@ -804,7 +804,6 @@ function combinedTimeGrid(range, resources) {
   const blocks = LY.timeGridBlocks(segments, DS, HOUR_PX);
   const hours = [...Array(DE - DS + 1)].map((_, i) => DS + i);
   const height = (DE - DS) * HOUR_PX;
-  const minWidth = 56 + range.days.length * 110;
   const byDay = range.days.map((_, dayIndex) => blocks.filter((block) => block.dayIndex === dayIndex));
   const cols = range.days.map((day, dayIndex) => {
     const dayMarkers = combinedCalendarEventsForDay(day, selectedIds);
@@ -830,7 +829,7 @@ function combinedTimeGrid(range, resources) {
       <div class="tg-body" data-date="${L.ymd(day)}" style="height:${height}px">${hours.map(() => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${events}</div>
     </div>`;
   }).join('');
-  return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid" style="--cols:${range.days.length};min-width:${minWidth}px">
+  return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid" style="--cols:${range.days.length}">
     <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((hour) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(hour).padStart(2, '0')}:00</div>`).join('')}</div></div>
     <div class="tg-cols" style="grid-template-columns:repeat(${range.days.length},minmax(110px,1fr))">${cols}</div>
   </div>${bookings.length || calendarMarkers.length ? '' : '<p class="combined-no-bookings">Keine Termine im gewählten Zeitraum für die ausgewählten Rubriken.</p>'}</div>`;
@@ -863,10 +862,8 @@ async function renderCombinedPlan() {
           <div class="btn-group" role="group" aria-label="Zeitraum">${['day','week','month'].map((v) => `<button type="button" class="btn ${S.combinedRange === v ? 'btn-active' : ''}" data-combined-range="${v}" aria-pressed="${S.combinedRange === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div>
         </div>
         <p class="combined-print-period">${S.combinedRange === 'week' ? `Woche ${String(isoWeekNumber(range.days[0])).padStart(2, '0')}: ` : ''}${esc(dateLabel)}</p>
-        <div class="combined-content-stack">
-          <section class="combined-legend" aria-label="Farblegende"><h2>Farblegende</h2><ul>${legend || '<li>Keine Rubriken ausgewählt</li>'}</ul></section>
-          <div class="combined-calendar-section">${S.combinedRange === 'month' ? planMonthGrid(range, S.bookings, false) : combinedTimeGrid(range, visible)}</div>
-        </div>
+        <section class="combined-legend" aria-label="Farblegende"><h2>Farblegende</h2><ul>${legend || '<li>Keine Rubriken ausgewählt</li>'}</ul></section>
+        ${S.combinedRange === 'month' ? planMonthGrid(range, S.bookings, false) : combinedTimeGrid(range, visible)}
       </section>
     </div>`;
 
@@ -2066,19 +2063,22 @@ async function renderAdmin() {
     const destination = entry.action === 'deleted' ? (before || after) : (after || before);
     const destinationIds = auditResourceIds(destination);
     const destinationDate = auditDateValue(destination);
-    const destinationResource = destinationIds.length === 1
-      ? S.resources.find((resource) => resource.id === destinationIds[0])
-      : null;
+    const destinationResources = destinationIds
+      .map((id) => S.resources.find((resource) => resource.id === id))
+      .filter((resource) => resource?.slug);
     const dateKey = auditDateKey(destinationDate);
-    const jumpRoute = entry.entity_type === 'booking' && destinationResource?.slug && dateKey
-      ? `/raeume/${encodeURIComponent(destinationResource.slug)}?date=${dateKey}&view=week`
-      : null;
-    const jumpHref = jumpRoute ? `${BASE}${jumpRoute}` : null;
-    const jumpLink = jumpRoute
-      ? `<a class="audit-calendar-jump" href="${esc(jumpHref)}" data-link="${esc(jumpRoute)}">Kalenderwoche öffnen</a>`
+    const jumpLinks = entry.entity_type === 'booking' && dateKey
+      ? destinationResources.map((resource) => {
+        const jumpRoute = `/raeume/${encodeURIComponent(resource.slug)}?date=${dateKey}&view=week`;
+        const jumpHref = `${BASE}${jumpRoute}`;
+        const linkText = destinationResources.length > 1
+          ? `Kalenderwoche öffnen – ${resource.name}`
+          : 'Kalenderwoche öffnen';
+        return `<a class="audit-calendar-jump" href="${esc(jumpHref)}" data-link="${esc(jumpRoute)}">${esc(linkText)}</a>`;
+      }).join('<br>')
       : '';
     const detail = JSON.stringify({ vorher: entry.before_data, nachher: entry.after_data }, null, 2);
-    return `<tr data-audit-row data-action="${esc(entry.action)}" data-entity="${esc(entry.entity_type)}" data-user="${esc(entry.actor_email || '')}" data-date="${esc(entry.occurred_at)}" data-resources="${esc(ids.join(','))}"><td>${esc(new Date(entry.occurred_at).toLocaleString('de-DE'))}</td><td>${esc(entry.actor_email || 'System')}</td><td>${esc(actionLabel)} · ${esc(auditEntityLabel(entry.entity_type))}</td><td>${esc(calendarLabel)}</td><td><span>${esc(dateLabel)}</span>${jumpLink}</td><td>${esc(label)}${subLabel ? `<br><span class="muted">${esc(subLabel)}</span>` : ''}</td><td><details><summary>Details</summary><pre class="audit-json">${esc(detail)}</pre></details></td></tr>`;
+    return `<tr data-audit-row data-action="${esc(entry.action)}" data-entity="${esc(entry.entity_type)}" data-user="${esc(entry.actor_email || '')}" data-date="${esc(entry.occurred_at)}" data-resources="${esc(ids.join(','))}"><td>${esc(new Date(entry.occurred_at).toLocaleString('de-DE'))}</td><td>${esc(entry.actor_email || 'System')}</td><td>${esc(actionLabel)} · ${esc(auditEntityLabel(entry.entity_type))}</td><td>${esc(calendarLabel)}</td><td><span>${esc(dateLabel)}</span>${jumpLinks ? `<br>${jumpLinks}` : ''}</td><td>${esc(label)}${subLabel ? `<br><span class="muted">${esc(subLabel)}</span>` : ''}</td><td><details><summary>Details</summary><pre class="audit-json">${esc(detail)}</pre></details></td></tr>`;
   }).join('');
 
   let content = '';
