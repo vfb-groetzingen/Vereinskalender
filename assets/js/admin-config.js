@@ -1,3 +1,5 @@
+import { HELP_MARKDOWN } from './help-content.js';
+
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 export const DEFAULT_ADMIN_NAV = [
@@ -262,7 +264,7 @@ export async function mountConfiguration(target, { subpage, config, publicConten
     target.innerHTML = `<section class="section admin-section"><h2>Hilfe bearbeiten</h2>
       <p>Der Inhalt wird auf der öffentlichen Seite „Hilfe“ angezeigt. Unterstützt werden Überschriften, Absätze, Listen, Tabellen, Links, Bilder, <strong>Fettdruck</strong> und <em>Kursivschrift</em>.</p>
       <p class="hint">HTML wird nicht ausgeführt. Bilder müssen unter <code>assets/help/media/</code> liegen. Ein leerer Inhalt stellt das mitgelieferte Standard-Handbuch wieder her.</p>
-      <form id="help-form" class="form">${textField('help-markdown', 'Handbuchinhalt (Markdown)', content.help_markdown || '', 28)}
+      <form id="help-form" class="form">${textField('help-markdown', 'Handbuchinhalt (Markdown)', (typeof content.help_markdown === 'string' && content.help_markdown.trim() ? content.help_markdown : HELP_MARKDOWN), 28)}
         <button class="btn btn-primary" type="submit">Handbuch speichern</button><p class="msg" id="help-msg" role="alert"></p></form></section>`;
     target.querySelector('#help-form').onsubmit = async (event) => {
       event.preventDefault();
