@@ -412,7 +412,7 @@ export class SupabaseStore {
     });
   }
   async getPublicSiteContent() {
-    const fields = 'home_title,home_intro,rooms_title,rooms_intro,plan_title,plan_intro,combined_plan_title,combined_plan_intro,calendar_help,impressum_text,datenschutz_text';
+    const fields = 'home_title,home_intro,rooms_title,rooms_intro,plan_title,plan_intro,combined_plan_title,combined_plan_intro,calendar_help,impressum_text,datenschutz_text,help_markdown';
     const rows = await this._req(`/rest/v1/public_site_content?select=${fields}&singleton=eq.true&limit=1`, { token: this.key });
     return rows[0] || null;
   }

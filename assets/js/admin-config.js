@@ -13,7 +13,8 @@ export const DEFAULT_CONFIG_NAV = [
   { id: 'legal', label: 'Impressum und Datenschutz', enabled: true, order: 4 },
   { id: 'documents', label: 'Dokumentenablage', enabled: true, order: 5 },
   { id: 'navigation', label: 'Navigation', enabled: true, order: 6 },
-  { id: 'calendar', label: 'Kalender abonnieren', enabled: true, order: 7 }
+  { id: 'calendar', label: 'Kalender abonnieren', enabled: true, order: 7 },
+  { id: 'help', label: 'Hilfe bearbeiten', enabled: true, order: 8 }
 ];
 
 export function normaliseMenu(items, defaults) {
@@ -253,6 +254,23 @@ export async function mountConfiguration(target, { subpage, config, publicConten
         setNotice('ok', 'Besuchertexte wurden gespeichert.');
         await refresh();
       } catch (error) { target.querySelector('#public-content-msg').textContent = error.message || 'Texte konnten nicht gespeichert werden.'; }
+    };
+    return;
+  }
+
+  if (subpage === 'help') {
+    target.innerHTML = `<section class="section admin-section"><h2>Hilfe bearbeiten</h2>
+      <p>Der Inhalt wird auf der öffentlichen Seite „Hilfe“ angezeigt. Unterstützt werden Überschriften, Absätze, Listen, Tabellen, Links, Bilder, <strong>Fettdruck</strong> und <em>Kursivschrift</em>.</p>
+      <p class="hint">HTML wird nicht ausgeführt. Bilder müssen unter <code>assets/help/media/</code> liegen. Ein leerer Inhalt stellt das mitgelieferte Standard-Handbuch wieder her.</p>
+      <form id="help-form" class="form">${textField('help-markdown', 'Handbuchinhalt (Markdown)', content.help_markdown || '', 28)}
+        <button class="btn btn-primary" type="submit">Handbuch speichern</button><p class="msg" id="help-msg" role="alert"></p></form></section>`;
+    target.querySelector('#help-form').onsubmit = async (event) => {
+      event.preventDefault();
+      try {
+        await store.savePublicSiteContent({ help_markdown: target.querySelector('#help-markdown').value });
+        setNotice('ok', 'Das Handbuch wurde gespeichert.');
+        await refresh();
+      } catch (error) { target.querySelector('#help-msg').textContent = error.message || 'Das Handbuch konnte nicht gespeichert werden.'; }
     };
     return;
   }

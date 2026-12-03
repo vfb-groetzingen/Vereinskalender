@@ -6,6 +6,7 @@ import { createQrMatrix, qrMatrixToSvgDataUrl, qrMatrixToPngDataUrl } from './qr
 import { renderAnnualEvents } from './annual-events.js';
 import { calendarColorsForResources, calendarColorStyles, normalizeCalendarColor } from './calendar-colors.js';
 import { DEFAULT_ADMIN_NAV, DEFAULT_CONFIG_NAV, normaliseMenu, mountConfiguration } from './admin-config.js';
+import { HELP_MARKDOWN } from './help-content.js';
 
 const HOUR_PX = 48;          // Kalender: Pixel je Stunde
 const TL_HOUR_PX = 40;       // Belegungsplan: Pixel je Stunde
@@ -65,6 +66,7 @@ function parseRoute() {
   if (p === '/admin') return { name: 'admin', section: new URLSearchParams(location.search).get('section') || 'overview', config: new URLSearchParams(location.search).get('config') || 'general' };
   if (p === '/ereignisse') return { name: 'annualEvents' };
   if (p === '/kalender-abonnieren') return { name: 'calendarSubscription' };
+  if (p === '/hilfe') return { name: 'help' };
   const m = p.match(/^\/raeume\/([a-z0-9-]+)$/);
   if (m) {
     const res = S.resources.find((r) => r.slug === m[1]);
@@ -199,6 +201,7 @@ function renderHeader() {
         <a href="${HOME}" data-link="/">Start</a>
         <a href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt" aria-label="Gesamtbelegungsplan">Gesamtbelegungsplan</a>
         <a href="${BASE}/kalender-abonnieren" data-link="/kalender-abonnieren">Kalender abonnieren</a>
+        <a href="${BASE}/hilfe" data-link="/hilfe">Hilfe</a>
         ${eventsLink}
         ${adminLink}
       </nav>
@@ -1500,6 +1503,142 @@ function renderCalendarSubscription() {
   };
 }
 
+
+function safeHelpHref(raw) {
+  const value = String(raw || '').trim();
+  if (!value || /[\u0000-\u001f\u007f]/.test(value)) return '';
+  if (value.startsWith('#')) return /^#[A-Za-z0-9_.:-]*$/.test(value) ? value : '';
+  try {
+    const resolved = new URL(value, ROOT);
+    return ['http:', 'https:', 'mailto:'].includes(resolved.protocol) ? resolved.href : '';
+  } catch { return ''; }
+}
+
+function safeHelpImage(raw) {
+  const value = String(raw || '').trim().replace(/^\/+/, '');
+  if (!/^assets\/help\/media\/[A-Za-z0-9._/-]+$/.test(value) || value.split('/').includes('..')) return '';
+  try {
+    const resolved = new URL(value, ROOT);
+    return resolved.origin === ROOT.origin ? resolved.href : '';
+  } catch { return ''; }
+}
+
+function renderHelpInline(value) {
+  const text = String(value ?? '');
+  const pattern = /(!?)\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*\n]+)\*/g;
+  let result = '';
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    result += esc(text.slice(offset, match.index));
+    if (match[1] === '!') {
+      const src = safeHelpImage(match[3]);
+      result += src
+        ? `<img src="${esc(src)}" alt="${esc(match[2])}" loading="lazy" style="display:block;max-width:100%;height:auto;margin:1rem auto;border-radius:8px">`
+        : esc(match[2]);
+    } else if (match[2] !== undefined) {
+      const href = safeHelpHref(match[3]);
+      if (!href) result += esc(match[2]);
+      else {
+        let external = false;
+        try { external = new URL(href, ROOT).origin !== ROOT.origin; } catch {}
+        result += `<a href="${esc(href)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${esc(match[2])}</a>`;
+      }
+    } else if (match[4] !== undefined) result += `<strong>${esc(match[4])}</strong>`;
+    else if (match[5] !== undefined) result += `<strong>${esc(match[5])}</strong>`;
+    else if (match[6] !== undefined) result += `<code>${esc(match[6])}</code>`;
+    else result += `<em>${esc(match[7])}</em>`;
+    offset = match.index + match[0].length;
+  }
+  return result + esc(text.slice(offset));
+}
+
+function helpHeadingId(value) {
+  const slug = String(value || '').toLocaleLowerCase('de-DE').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return slug || 'hilfe-abschnitt';
+}
+
+function helpListItem(line) {
+  return String(line || '').match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/);
+}
+
+function renderHelpMarkdown(markdown) {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  const isTableRule = (line) => /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line || '');
+  const splitTable = (line) => String(line).trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+  const isBlockStart = (line, next = '') => /^\s{0,3}#{1,6}\s+/.test(line)
+    || /^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)
+    || Boolean(helpListItem(line))
+    || (String(line).trim().startsWith('|') && isTableRule(next));
+
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const level = Math.min(6, heading[1].length + 1);
+      blocks.push(`<h${level} id="${esc(helpHeadingId(heading[2]))}">${renderHelpInline(heading[2])}</h${level}>`);
+      i++;
+      continue;
+    }
+    if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)) { blocks.push('<hr>'); i++; continue; }
+
+    if (String(line).trim().startsWith('|') && i + 1 < lines.length && isTableRule(lines[i + 1])) {
+      const headers = splitTable(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && String(lines[i]).trim().startsWith('|')) {
+        rows.push(splitTable(lines[i]));
+        i++;
+      }
+      const cellStyle = 'padding:.55rem .7rem;border:1px solid #d5dde7;text-align:left;vertical-align:top';
+      blocks.push(`<div style="max-width:100%;overflow-x:auto"><table style="width:100%;border-collapse:collapse;margin:1rem 0"><thead><tr>${headers.map((cell) => `<th scope="col" style="${cellStyle};background:#e6f0fa">${renderHelpInline(cell)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((_, n) => `<td style="${cellStyle}">${renderHelpInline(row[n] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+
+    const firstItem = helpListItem(line);
+    if (firstItem) {
+      const ordered = Boolean(firstItem[2]);
+      const items = [];
+      while (i < lines.length) {
+        const item = helpListItem(lines[i]);
+        if (item && Boolean(item[2]) === ordered) {
+          items.push(`<li>${renderHelpInline(item[3])}</li>`);
+          i++;
+          continue;
+        }
+        if (!String(lines[i] || '').trim()) {
+          let next = i;
+          while (next < lines.length && !String(lines[next] || '').trim()) next++;
+          const nextItem = helpListItem(lines[next]);
+          if (nextItem && Boolean(nextItem[2]) === ordered) { i = next; continue; }
+        }
+        break;
+      }
+      const tag = ordered ? 'ol' : 'ul';
+      blocks.push(`<${tag}>${items.join('')}</${tag}>`);
+      continue;
+    }
+
+    const paragraph = [line.trim()];
+    i++;
+    while (i < lines.length && String(lines[i] || '').trim() && !isBlockStart(lines[i], lines[i + 1] || '')) {
+      paragraph.push(lines[i].trim());
+      i++;
+    }
+    blocks.push(`<p>${renderHelpInline(paragraph.join(' '))}</p>`);
+  }
+  return blocks.join('\n');
+}
+
+function renderHelp() {
+  const saved = typeof S.publicContent?.help_markdown === 'string' ? S.publicContent.help_markdown : '';
+  const markdown = saved.trim() ? saved : HELP_MARKDOWN;
+  app.innerHTML = `<header class="page-head"><div><h1>Hilfe</h1><p class="muted">Bedienungshandbuch für Bearbeiter und Administratoren.</p></div></header><article class="section" aria-label="Bedienungshandbuch">${renderHelpMarkdown(markdown)}</article>`;
+}
+
 // ---------- Import ----------
 function openImport(selectedResource = null) {
   const defaultCategory = S.categories.find((c) => c.name.toLowerCase() === 'spiel') || S.categories[0];
@@ -2264,12 +2403,13 @@ async function render() {
     else if (route.name === 'admin') await renderAdmin();
     else if (route.name === 'annualEvents') await renderAnnualEvents(app, S.store, setNotice);
     else if (route.name === 'calendarSubscription') renderCalendarSubscription();
+    else if (route.name === 'help') renderHelp();
     else renderNotFound();
   } catch (err) {
     app.innerHTML = `<p class="notice notice-error">Die Daten konnten nicht geladen werden: ${esc(friendlyError(err))}</p>`;
   }
   renderNotice();
-  document.title = (route.name === 'room' ? route.res.name + ' · ' : route.name === 'plan' ? 'Belegungsplan · ' : route.name === 'combinedPlan' ? (S.publicContent?.combined_plan_title || 'Gesamtbelegungsplan') + ' · ' : route.name === 'admin' ? 'Administration · ' : route.name === 'annualEvents' ? 'Ereignisse · ' : route.name === 'calendarSubscription' ? 'Kalender abonnieren · ' : '') + S.seed.settings.vereins_name;
+  document.title = (route.name === 'room' ? route.res.name + ' · ' : route.name === 'plan' ? 'Belegungsplan · ' : route.name === 'combinedPlan' ? (S.publicContent?.combined_plan_title || 'Gesamtbelegungsplan') + ' · ' : route.name === 'admin' ? 'Administration · ' : route.name === 'annualEvents' ? 'Ereignisse · ' : route.name === 'calendarSubscription' ? 'Kalender abonnieren · ' : route.name === 'help' ? 'Hilfe · ' : '') + S.seed.settings.vereins_name;
 }
 
 async function boot() {
