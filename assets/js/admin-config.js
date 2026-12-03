@@ -261,11 +261,100 @@ export async function mountConfiguration(target, { subpage, config, publicConten
   }
 
   if (subpage === 'help') {
+    const helpText = typeof content.help_markdown === 'string' && content.help_markdown.trim() ? content.help_markdown : HELP_MARKDOWN;
     target.innerHTML = `<section class="section admin-section"><h2>Hilfe bearbeiten</h2>
-      <p>Der Inhalt wird auf der öffentlichen Seite „Hilfe“ angezeigt. Unterstützt werden Überschriften, Absätze, Listen, Tabellen, Links, Bilder, <strong>Fettdruck</strong> und <em>Kursivschrift</em>.</p>
+      <p>Der Inhalt wird auf der öffentlichen Seite „Hilfe“ angezeigt. Nutze die Formatierungsleiste für Überschriften, Listen, Links, Tabellen und Bilder.</p>
       <p class="hint">HTML wird nicht ausgeführt. Bilder müssen unter <code>assets/help/media/</code> liegen. Ein leerer Inhalt stellt das mitgelieferte Standard-Handbuch wieder her.</p>
-      <form id="help-form" class="form">${textField('help-markdown', 'Handbuchinhalt (Markdown)', (typeof content.help_markdown === 'string' && content.help_markdown.trim() ? content.help_markdown : HELP_MARKDOWN), 28)}
+      <form id="help-form" class="form">
+        <div class="field"><label for="help-markdown">Handbuchinhalt</label>
+          <div class="page-actions help-format-toolbar" role="toolbar" aria-label="Handbuch formatieren">
+            <button type="button" class="btn btn-small" data-help-format="bold" title="Fett formatieren"><strong>Fett</strong></button>
+            <button type="button" class="btn btn-small" data-help-format="italic" title="Kursiv formatieren"><em>Kursiv</em></button>
+            <button type="button" class="btn btn-small" data-help-format="underline" title="Unterstreichen"><u>Unterstrichen</u></button>
+            <button type="button" class="btn btn-small" data-help-format="heading" title="Überschrift einfügen">Überschrift</button>
+            <button type="button" class="btn btn-small" data-help-format="bullet" title="Aufzählung einfügen">Aufzählung</button>
+            <button type="button" class="btn btn-small" data-help-format="number" title="Nummerierung einfügen">Nummerierung</button>
+            <button type="button" class="btn btn-small" data-help-action="link" title="Link erstellen">Link</button>
+            <button type="button" class="btn btn-small" data-help-action="table" title="Tabelle einfügen">Tabelle einfügen</button>
+            <button type="button" class="btn btn-small" data-help-action="image" title="Bildverweis einfügen">Bild einbetten</button>
+          </div>
+          <textarea class="input" id="help-markdown" rows="28" aria-describedby="help-editor-hint">${esc(helpText)}</textarea>
+          <p class="hint" id="help-editor-hint">Formatierung wirkt auf markierten Text; ohne Markierung wird ein bearbeitbarer Platzhalter eingefügt. Bilder müssen bereits im genannten Medienordner liegen.</p>
+        </div>
         <button class="btn btn-primary" type="submit">Handbuch speichern</button><p class="msg" id="help-msg" role="alert"></p></form></section>`;
+    const editor = target.querySelector('#help-markdown');
+    const message = target.querySelector('#help-msg');
+    const replaceSelection = (replacement, start = editor.selectionStart, end = editor.selectionEnd, selected = [0, replacement.length]) => {
+      editor.setRangeText(replacement, start, end, 'preserve');
+      editor.focus();
+      editor.setSelectionRange(start + selected[0], start + selected[1]);
+    };
+    const wrapSelection = (before, after, placeholder = 'Text') => {
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      const chosen = editor.value.slice(start, end) || placeholder;
+      replaceSelection(`${before}${chosen}${after}`, start, end, [before.length, before.length + chosen.length]);
+    };
+    const transformLines = (kind) => {
+      const value = editor.value;
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const foundEnd = value.indexOf('\n', end);
+      const lineEnd = foundEnd < 0 ? value.length : foundEnd;
+      const lines = value.slice(lineStart, lineEnd).split('\n');
+      const clean = (line) => line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/, '');
+      const replacement = kind === 'heading'
+        ? lines.map((line) => `## ${clean(line)}`).join('\n')
+        : kind === 'bullet'
+          ? lines.map((line) => line.trim() ? `- ${clean(line)}` : '').join('\n')
+          : (() => { let n = 0; return lines.map((line) => line.trim() ? `${++n}. ${clean(line)}` : '').join('\n'); })();
+      replaceSelection(replacement, lineStart, lineEnd, [0, replacement.length]);
+    };
+
+    target.querySelectorAll('.help-format-toolbar button').forEach((button) => {
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+      button.onclick = () => {
+        const format = button.dataset.helpFormat;
+        if (format === 'bold') wrapSelection('**', '**');
+        else if (format === 'italic') wrapSelection('*', '*');
+        else if (format === 'underline') wrapSelection('++', '++');
+        else if (format === 'heading' || format === 'bullet' || format === 'number') transformLines(format);
+        const formatHint = target.querySelector('#help-editor-hint');
+        if (formatHint) formatHint.textContent = 'Formatierung eingefügt. Du kannst den Markdown-Text weiter bearbeiten.';
+      };
+    });
+    target.querySelectorAll('[data-help-action]').forEach((button) => {
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+      button.onclick = () => {
+        const start = editor.selectionStart;
+        const end = editor.selectionEnd;
+        const selected = editor.value.slice(start, end);
+        if (button.dataset.helpAction === 'link') {
+          const url = window.prompt('Zieladresse des Links eingeben:', 'https://');
+          if (!url) return;
+          const label = (selected || 'Linktext').replace(/[\[\]]/g, '');
+          const replacement = `[${label}](${url.trim()})`;
+          replaceSelection(replacement, start, end, [1, 1 + label.length]);
+        } else if (button.dataset.helpAction === 'table') {
+          const table = '| Überschrift 1 | Überschrift 2 |\n| --- | --- |\n| Inhalt | Inhalt |\n| Inhalt | Inhalt |';
+          const insertion = `\n\n${table}\n\n`;
+          const cellStart = insertion.indexOf('Überschrift 1');
+          replaceSelection(insertion, start, end, [cellStart, cellStart + 'Überschrift 1'.length]);
+        } else if (button.dataset.helpAction === 'image') {
+          const path = window.prompt('Relativer Bildpfad unter assets/help/media/:', 'assets/help/media/image1.jpg');
+          if (!path) return;
+          const localPath = path.trim().replace(/^\/+/, '');
+          if (!/^assets\/help\/media\/[A-Za-z0-9._/-]+$/.test(localPath) || localPath.split('/').includes('..')) {
+            message.textContent = 'Bitte einen Bildpfad innerhalb von assets/help/media/ angeben.';
+            return;
+          }
+          const alt = (window.prompt('Bildbeschreibung (Alternativtext):', 'Bildbeschreibung') || 'Bildbeschreibung').replace(/[\[\]]/g, '');
+          replaceSelection(`![${alt}](${localPath})`, start, end);
+        }
+      };
+    });
+
     target.querySelector('#help-form').onsubmit = async (event) => {
       event.preventDefault();
       try {

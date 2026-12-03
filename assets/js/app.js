@@ -1525,7 +1525,7 @@ function safeHelpImage(raw) {
 
 function renderHelpInline(value) {
   const text = String(value ?? '');
-  const pattern = /(!?)\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*\n]+)\*/g;
+  const pattern = /(!?)\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\+\+([^+\n]+)\+\+|\*([^*\n]+)\*/g;
   let result = '';
   let offset = 0;
   for (const match of text.matchAll(pattern)) {
@@ -1546,7 +1546,8 @@ function renderHelpInline(value) {
     } else if (match[4] !== undefined) result += `<strong>${esc(match[4])}</strong>`;
     else if (match[5] !== undefined) result += `<strong>${esc(match[5])}</strong>`;
     else if (match[6] !== undefined) result += `<code>${esc(match[6])}</code>`;
-    else result += `<em>${esc(match[7])}</em>`;
+    else if (match[7] !== undefined) result += `<u>${esc(match[7])}</u>`;
+    else result += `<em>${esc(match[8])}</em>`;
     offset = match.index + match[0].length;
   }
   return result + esc(text.slice(offset));
