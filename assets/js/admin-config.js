@@ -226,12 +226,18 @@ export async function mountConfiguration(target, { subpage, config, publicConten
 
   if (subpage === 'texts' || subpage === 'calendar') {
     const fields = subpage === 'texts' ? `
-      ${textField('home-title', 'Startseite: Überschrift', content.home_title || 'Räume und Plätze auf einen Blick', 2)}
-      ${textField('home-intro', 'Startseite: Einführung', content.home_intro || '', 3)}
-      ${textField('rooms-title', 'Übersicht: Überschrift „Räume und Plätze“', content.rooms_title || 'Raumkalender', 2)}
-      ${textField('rooms-intro', 'Übersicht: Beschreibung', content.rooms_intro || '', 3)}
-      ${textField('plan-title', 'Belegungsplan: Überschrift', content.plan_title || 'Belegungsplan', 2)}
-      ${textField('plan-intro', 'Belegungsplan: Beschreibung', content.plan_intro || '', 3)}` : `
+      <h3>Startseite</h3>
+      ${textField('home-title', 'Überschrift', content.home_title || 'Räume und Plätze auf einen Blick', 2)}
+      ${textField('home-intro', 'Einführung', content.home_intro || '', 3)}
+      <h3>Raumübersicht</h3>
+      ${textField('rooms-title', 'Überschrift „Räume und Plätze“', content.rooms_title || 'Raumkalender', 2)}
+      ${textField('rooms-intro', 'Beschreibung', content.rooms_intro || '', 3)}
+      <h3>Belegungsplan</h3>
+      ${textField('plan-title', 'Überschrift', content.plan_title || 'Belegungsplan', 2)}
+      ${textField('plan-intro', 'Beschreibung', content.plan_intro || '', 3)}
+      <h3>Gesamtbelegungsplan</h3>
+      ${textField('combined-plan-title', 'Überschrift', content.combined_plan_title || 'Gesamtbelegungsplan', 2)}
+      ${textField('combined-plan-intro', 'Einführung', content.combined_plan_intro || 'Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.', 3)}` : `
       ${textField('calendar-help', 'Anleitung zum Kalender-Abo', content.calendar_help || '', 6)}
       <p class="hint">Die schreibgeschützten iCalendar-Links werden auf der öffentlichen Seite „Kalender abonnieren“ erzeugt.</p>`;
     target.innerHTML = `<section class="section admin-section"><h2>${subpage === 'texts' ? 'Besucherseiten' : 'Kalender abonnieren'}</h2>
@@ -240,7 +246,7 @@ export async function mountConfiguration(target, { subpage, config, publicConten
       event.preventDefault();
       const get = (id) => target.querySelector(`#${id}`)?.value || '';
       const patch = subpage === 'texts' ? {
-        home_title: get('home-title'), home_intro: get('home-intro'), rooms_title: get('rooms-title'), rooms_intro: get('rooms-intro'), plan_title: get('plan-title'), plan_intro: get('plan-intro')
+        home_title: get('home-title'), home_intro: get('home-intro'), rooms_title: get('rooms-title'), rooms_intro: get('rooms-intro'), plan_title: get('plan-title'), plan_intro: get('plan-intro'), combined_plan_title: get('combined-plan-title'), combined_plan_intro: get('combined-plan-intro')
       } : { calendar_help: get('calendar-help') };
       try {
         await store.savePublicSiteContent(patch);
