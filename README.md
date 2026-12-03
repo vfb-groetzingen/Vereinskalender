@@ -1,9 +1,15 @@
-# Links für Mehrfachressourcen im Termin-Änderungsprotokoll
+# Besucherseiten / Gesamtbelegungsplan
 
-## Geänderte Datei
-Nur `assets/js/app.js`. Es sind keine SQL- oder CSS-Änderungen erforderlich.
+## Vollständige Dateien
+- `assets/js/admin-config.js`
+- `assets/js/data.js`
+- `assets/js/app.js`
+- `supabase/migration-visitor-site-combined-plan-texts.sql`
 
-Buchungen mit einer Ressource behalten den bisherigen Link „Kalenderwoche öffnen“. Bei Buchungen mit mehreren Ressourcen wird für jede Ressource ein eigener, beschrifteter Link zur jeweiligen Kalenderwoche angezeigt. Gelöschte Buchungen verwenden weiterhin den letzten gespeicherten Stand; Einträge ohne gültiges Datum oder verfügbaren Kalender erhalten keinen Link.
+Die JavaScript-Dateien basieren auf den vom Nutzer bereitgestellten aktuellen Dateien. Im Administrationsbereich „Besucherseiten“ sind die Texte jetzt in vier Abschnitte gegliedert. Für den Gesamtbelegungsplan sind Überschrift und Einführung konfigurierbar; auf der öffentlichen Seite werden sie mit sicheren Standardwerten ausgegeben.
 
-## Anwenden
-Im Projekt `assets/js/app.js` mit der enthaltenen Datei aktualisieren. Wenn die Datei bereits lokal geändert wurde, stattdessen den Unified Diff aus `patch/` auf diese Datei anwenden, damit andere Änderungen erhalten bleiben.
+## Manuell in GitHub
+Die drei JavaScript-Dateien jeweils am gleichen Repository-Pfad durch die gleichnamige Datei aus diesem Paket ersetzen. Die SQL-Datei im Repository unter `supabase/migration-visitor-site-combined-plan-texts.sql` hinzufügen.
+
+## Manuell in Supabase
+Den Inhalt von `supabase/migration-visitor-site-combined-plan-texts.sql` im Supabase SQL Editor ausführen. Die Migration fügt nur die zwei Textspalten hinzu und vergibt dafür dieselben spaltenbezogenen Rechte wie für die vorhandenen Besucherseiten-Texte. Sie verändert keine RLS-Policies und erweitert keine Rollen.
