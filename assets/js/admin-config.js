@@ -2,6 +2,21 @@ import { HELP_MARKDOWN } from './help-content.js';
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
+let activeHelpEditorGuard = null;
+
+export function requestHelpEditorNavigation() {
+  const guard = activeHelpEditorGuard;
+  return guard && guard.isDirty() ? guard.request() : Promise.resolve(true);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', (event) => {
+    if (!activeHelpEditorGuard?.isDirty()) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
+}
+
 export const DEFAULT_ADMIN_NAV = [
   { id: 'users', label: 'Benutzer und Einladungen', enabled: true, order: 1 },
   { id: 'resources', label: 'Räume und Plätze', enabled: true, order: 2 },
@@ -89,6 +104,7 @@ function navSettingsRows(items, defaults, group) {
 }
 
 export async function mountConfiguration(target, { subpage, config, publicContent, documents, events, store, setNotice, refresh }) {
+  if (subpage !== 'help') activeHelpEditorGuard = null;
   const safeConfig = config || {};
   const templates = { ...DEFAULT_TEMPLATES, ...(safeConfig.mail_templates || {}) };
   const profiles = Array.isArray(safeConfig.mail_profiles) ? safeConfig.mail_profiles : [];
@@ -268,6 +284,7 @@ export async function mountConfiguration(target, { subpage, config, publicConten
       <form id="help-form" class="form">
         <div class="field"><label for="help-markdown">Handbuchinhalt</label>
           <div class="page-actions help-format-toolbar" role="toolbar" aria-label="Handbuch formatieren">
+            <button type="button" class="btn btn-small" data-help-format="undo" data-help-undo title="Letzte Änderung rückgängig machen (Strg+Z / Cmd+Z)" disabled>Rückgängig</button>
             <button type="button" class="btn btn-small" data-help-format="bold" title="Fett formatieren"><strong>Fett</strong></button>
             <button type="button" class="btn btn-small" data-help-format="italic" title="Kursiv formatieren"><em>Kursiv</em></button>
             <button type="button" class="btn btn-small" data-help-format="underline" title="Unterstreichen"><u>Unterstrichen</u></button>
@@ -284,10 +301,134 @@ export async function mountConfiguration(target, { subpage, config, publicConten
         <button class="btn btn-primary" type="submit">Handbuch speichern</button><p class="msg" id="help-msg" role="alert"></p></form></section>`;
     const editor = target.querySelector('#help-markdown');
     const message = target.querySelector('#help-msg');
+    const undoButton = target.querySelector('[data-help-undo]');
+    const undoStack = [];
+    let lastKnownValue = editor.value;
+    let lastSelectionStart = editor.selectionStart;
+    let lastSelectionEnd = editor.selectionEnd;
+    let programmaticEdit = false;
+    const updateUndoButton = () => { undoButton.disabled = undoStack.length === 0; };
+    const rememberUndo = (value, start, end) => {
+      undoStack.push({ value, start, end });
+      if (undoStack.length > 100) undoStack.shift();
+      updateUndoButton();
+    };
+    const captureSelection = () => {
+      lastSelectionStart = editor.selectionStart;
+      lastSelectionEnd = editor.selectionEnd;
+    };
+    const undoEdit = () => {
+      if (!undoStack.length) return;
+      const previous = undoStack.pop();
+      editor.value = previous.value;
+      editor.focus();
+      const start = Math.min(previous.start, editor.value.length);
+      const end = Math.min(previous.end, editor.value.length);
+      editor.setSelectionRange(start, end);
+      lastKnownValue = editor.value;
+      lastSelectionStart = start;
+      lastSelectionEnd = end;
+      updateUndoButton();
+    };
+    editor.addEventListener('input', () => {
+      if (programmaticEdit) {
+        lastKnownValue = editor.value;
+        captureSelection();
+        return;
+      }
+      if (editor.value !== lastKnownValue) rememberUndo(lastKnownValue, lastSelectionStart, lastSelectionEnd);
+      lastKnownValue = editor.value;
+      captureSelection();
+    });
+    editor.addEventListener('click', captureSelection);
+    editor.addEventListener('keyup', captureSelection);
+    editor.addEventListener('select', captureSelection);
+    editor.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        undoEdit();
+        return;
+      }
+      captureSelection();
+    });
+    undoButton.addEventListener('mousedown', (event) => event.preventDefault());
+    let savedValue = editor.value;
+    const unsavedDialog = document.createElement('dialog');
+    unsavedDialog.className = 'section';
+    unsavedDialog.style.maxWidth = 'min(36rem, calc(100vw - 2rem))';
+    unsavedDialog.style.border = '1px solid #d5dde7';
+    unsavedDialog.style.borderRadius = '12px';
+    unsavedDialog.setAttribute('aria-labelledby', 'help-unsaved-title');
+    unsavedDialog.setAttribute('aria-describedby', 'help-unsaved-description');
+    unsavedDialog.innerHTML = `<h2 id="help-unsaved-title">Ungespeicherte Änderungen</h2>
+      <p id="help-unsaved-description">Möchtest du die Änderungen speichern, verwerfen oder weiter bearbeiten?</p>
+      <p class="msg" data-help-unsaved-error role="alert"></p>
+      <div class="page-actions">
+        <button type="button" class="btn btn-primary" data-help-unsaved-save>Speichern und weiter</button>
+        <button type="button" class="btn btn-danger" data-help-unsaved-discard>Verwerfen</button>
+        <button type="button" class="btn" data-help-unsaved-stay>Weiter bearbeiten</button>
+      </div>`;
+    target.append(unsavedDialog);
+
+    const persistHelp = async () => {
+      try {
+        await store.savePublicSiteContent({ help_markdown: editor.value });
+        savedValue = editor.value;
+        message.textContent = '';
+        setNotice('ok', 'Das Handbuch wurde gespeichert.');
+        return true;
+      } catch (error) {
+        message.textContent = error.message || 'Das Handbuch konnte nicht gespeichert werden.';
+        return false;
+      }
+    };
+    let pendingNavigation = null;
+    const requestLeave = () => {
+      if (editor.value === savedValue) return Promise.resolve(true);
+      if (pendingNavigation) return pendingNavigation;
+      if (typeof unsavedDialog.showModal !== 'function') {
+        const discard = window.confirm('Das Handbuch enthält ungespeicherte Änderungen. Änderungen verwerfen und fortfahren?');
+        if (discard) savedValue = editor.value;
+        return Promise.resolve(discard);
+      }
+      pendingNavigation = new Promise((resolve) => {
+        let completed = false;
+        const finish = (allowed) => {
+          if (completed) return;
+          completed = true;
+          if (unsavedDialog.open) unsavedDialog.close();
+          pendingNavigation = null;
+          resolve(allowed);
+        };
+        const saveButton = unsavedDialog.querySelector('[data-help-unsaved-save]');
+        const discardButton = unsavedDialog.querySelector('[data-help-unsaved-discard]');
+        const stayButton = unsavedDialog.querySelector('[data-help-unsaved-stay]');
+        const error = unsavedDialog.querySelector('[data-help-unsaved-error]');
+        error.textContent = '';
+        unsavedDialog.showModal();
+        saveButton.onclick = async () => {
+          saveButton.disabled = true;
+          if (await persistHelp()) finish(true);
+          else error.textContent = message.textContent || 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+          saveButton.disabled = false;
+        };
+        discardButton.onclick = () => { savedValue = editor.value; finish(true); };
+        stayButton.onclick = () => finish(false);
+        unsavedDialog.oncancel = (event) => { event.preventDefault(); finish(false); };
+      });
+      return pendingNavigation;
+    };
+    activeHelpEditorGuard = { isDirty: () => editor.value !== savedValue, request: requestLeave };
     const replaceSelection = (replacement, start = editor.selectionStart, end = editor.selectionEnd, selected = [0, replacement.length]) => {
-      editor.setRangeText(replacement, start, end, 'preserve');
+      const previousValue = editor.value;
+      if (previousValue.slice(start, end) !== replacement) rememberUndo(previousValue, start, end);
+      programmaticEdit = true;
+      try { editor.setRangeText(replacement, start, end, 'preserve'); }
+      finally { programmaticEdit = false; }
       editor.focus();
       editor.setSelectionRange(start + selected[0], start + selected[1]);
+      lastKnownValue = editor.value;
+      captureSelection();
     };
     const wrapSelection = (before, after, placeholder = 'Text') => {
       const start = editor.selectionStart;
@@ -316,7 +457,8 @@ export async function mountConfiguration(target, { subpage, config, publicConten
       button.addEventListener('mousedown', (event) => event.preventDefault());
       button.onclick = () => {
         const format = button.dataset.helpFormat;
-        if (format === 'bold') wrapSelection('**', '**');
+        if (format === 'undo') undoEdit();
+        else if (format === 'bold') wrapSelection('**', '**');
         else if (format === 'italic') wrapSelection('*', '*');
         else if (format === 'underline') wrapSelection('++', '++');
         else if (format === 'heading' || format === 'bullet' || format === 'number') transformLines(format);
@@ -357,11 +499,10 @@ export async function mountConfiguration(target, { subpage, config, publicConten
 
     target.querySelector('#help-form').onsubmit = async (event) => {
       event.preventDefault();
-      try {
-        await store.savePublicSiteContent({ help_markdown: target.querySelector('#help-markdown').value });
-        setNotice('ok', 'Das Handbuch wurde gespeichert.');
-        await refresh();
-      } catch (error) { target.querySelector('#help-msg').textContent = error.message || 'Das Handbuch konnte nicht gespeichert werden.'; }
+      const saveButton = target.querySelector('#help-form button[type="submit"]');
+      saveButton.disabled = true;
+      if (await persistHelp()) await refresh();
+      else saveButton.disabled = false;
     };
     return;
   }

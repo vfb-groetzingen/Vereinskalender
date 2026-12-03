@@ -5,7 +5,7 @@ import { ROOT, loadSeed, createStore, friendlyError } from './data.js';
 import { createQrMatrix, qrMatrixToSvgDataUrl, qrMatrixToPngDataUrl } from './qr-generator.js';
 import { renderAnnualEvents } from './annual-events.js';
 import { calendarColorsForResources, calendarColorStyles, normalizeCalendarColor } from './calendar-colors.js';
-import { DEFAULT_ADMIN_NAV, DEFAULT_CONFIG_NAV, normaliseMenu, mountConfiguration } from './admin-config.js';
+import { DEFAULT_ADMIN_NAV, DEFAULT_CONFIG_NAV, normaliseMenu, mountConfiguration, requestHelpEditorNavigation } from './admin-config.js';
 import { HELP_MARKDOWN } from './help-content.js';
 
 const HOUR_PX = 48;          // Kalender: Pixel je Stunde
@@ -15,6 +15,8 @@ const DS = CONFIG.DAY_START;
 const DE = CONFIG.DAY_END;
 const BASE = CONFIG.BASE_PATH.replace(/\/$/, '');
 const HOME = BASE + '/';
+let lastAppLocation = location.pathname + location.search;
+let navigationGuardInProgress = false;
 const LOGO_URL = new URL('assets/images/vfb-groetzingen-logo.jpg', ROOT).href;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = L.escapeHtml;
@@ -75,11 +77,19 @@ function parseRoute() {
   return { name: '404' };
 }
 
-function go(path, { replace = false } = {}) {
-  const url = BASE + path;
-  if (replace) history.replaceState(null, '', url); else history.pushState(null, '', url);
-  window.scrollTo(0, 0);
-  render();
+async function go(path, { replace = false } = {}) {
+  if (navigationGuardInProgress) return;
+  navigationGuardInProgress = true;
+  try {
+    if (!(await requestHelpEditorNavigation())) return;
+    const url = BASE + path;
+    if (replace) history.replaceState(null, '', url); else history.pushState(null, '', url);
+    lastAppLocation = location.pathname + location.search;
+    window.scrollTo(0, 0);
+    render();
+  } finally {
+    navigationGuardInProgress = false;
+  }
 }
 
 document.addEventListener('click', (e) => {
@@ -96,7 +106,24 @@ document.addEventListener('click', (e) => {
   const bulkDeleteButton = e.target.closest('[data-bulk-delete]');
   if (bulkDeleteButton) { e.preventDefault(); openBulkDeleteDialog(); }
 });
-window.addEventListener('popstate', () => render());
+window.addEventListener('popstate', async () => {
+  const nextLocation = location.pathname + location.search;
+  if (navigationGuardInProgress) {
+    history.pushState(null, '', lastAppLocation);
+    return;
+  }
+  navigationGuardInProgress = true;
+  try {
+    if (!(await requestHelpEditorNavigation())) {
+      history.pushState(null, '', lastAppLocation);
+      return;
+    }
+    lastAppLocation = nextLocation;
+    render();
+  } finally {
+    navigationGuardInProgress = false;
+  }
+});
 
 // ---------- Hilfen ----------
 function setNotice(type, text) {
