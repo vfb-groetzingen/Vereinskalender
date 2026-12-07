@@ -46,7 +46,7 @@ class AnnualEventLifecycleMailerTests(unittest.TestCase):
         self.assertEqual(message["Subject"], "Bestätigung: Sommerfest am 10.06.")
         self.assertEqual(message["Reply-To"], "veranstaltung@example.org")
         plain = message.get_body(preferencelist=("plain",)).get_content()
-        self.assertIn("Beginn um 18 Uhr", plain)
+        self.assertNotIn("Beginn um 18 Uhr", plain)
         self.assertIn("Mit freundlichen Grüßen", plain)
         self.assertNotIn("Zeit:", plain)
         self.assertNotIn("Ort:", plain)
@@ -60,7 +60,7 @@ class AnnualEventLifecycleMailerTests(unittest.TestCase):
         message = mailer.build_message(item, self.config)
         self.assertEqual(message["Subject"], "Geändert: Sommerfest am 10.06.2027")
         html_body = message.get_body(preferencelist=("html",)).get_content()
-        self.assertIn("Bitte beachten.", html_body)
+        self.assertNotIn("Bitte beachten.", html_body)
         self.assertNotIn("alert(1)", html_body)
         self.assertNotIn("cid:missing", html_body)
 
@@ -77,11 +77,11 @@ class AnnualEventLifecycleMailerTests(unittest.TestCase):
         self.assertIn("vorher Altes Sommerfest am 09.06.2027", body)
         self.assertIn("zum Vergleich", body)
 
-    def test_signature_is_optional(self):
+    def test_template_signature_placeholder_uses_configured_signature(self):
         item = {"kind": "confirmation", "recipient": "person@example.org",
                 "payload": {"title": "Ereignis", "append_signature": False}}
         message = mailer.build_message(item, self.config)
-        self.assertNotIn("Mit freundlichen Grüßen", message.get_body(preferencelist=("plain",)).get_content())
+        self.assertIn("Mit freundlichen Grüßen", message.get_body(preferencelist=("plain",)).get_content())
 
     def test_per_event_switch_and_current_version_are_checked_at_send_time(self):
         item = {"kind": "changed", "payload": {"_expected_updated_at": "2026-05-01T10:00:00+00:00"}}

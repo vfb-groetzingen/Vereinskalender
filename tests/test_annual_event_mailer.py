@@ -85,6 +85,7 @@ class AnnualEventMailerTests(unittest.TestCase):
         original_previous = mailer.previous_delivery_statuses
         original_documents = mailer.load_event_documents
         original_upsert = mailer.upsert_delivery
+        original_signature = mailer.event_signature_html
         statuses = []
         sent = []
 
@@ -99,6 +100,7 @@ class AnnualEventMailerTests(unittest.TestCase):
             ]
             mailer.load_event_documents = lambda _event: []
             mailer.upsert_delivery = lambda _event, _date, _recipient, status, *args, **kwargs: statuses.append(status)
+            mailer.event_signature_html = lambda: "<p>Verein</p>"
             failures = mailer.send_event_recipients(event, dt.date(2026, 11, 21), FakeSMTP())
         finally:
             mailer.previous_delivery_statuses = original_previous
@@ -150,6 +152,25 @@ class AnnualEventMailerTests(unittest.TestCase):
         self.assertTrue(mailer.event_reminder_due_on(event, dt.date(2026, 6, 8)))
         self.assertFalse(mailer.event_reminder_due_on(event, dt.date(2026, 6, 9)))
 
+
+    def test_pre_event_reminder_uses_template_not_saved_individual_message(self):
+        event = {
+            "id": "event-reminder-template", "title": "Geburtstag Pergola",
+            "recurrence": "once", "event_date": "2026-12-04", "event_end_date": "2026-12-06",
+            "subject": "Individueller Betreff", "body_html": "<p>Individueller Nachrichtentext</p>",
+            "assets": [],
+        }
+        message = mailer.build_pre_event_reminder_message(
+            event, dt.date(2026, 12, 4), "person@example.org", signature_html="<p>Verein</p>"
+        )
+        plain = message.get_body(preferencelist=("plain",)).get_content()
+        self.assertEqual(message["Subject"], "Erinnerung: Geburtstag Pergola")
+        self.assertIn("04.12.2026\u201306.12.2026", plain)
+        self.assertIn("Geburtstag Pergola", plain)
+        self.assertNotIn("Individueller Nachrichtentext", plain)
+        self.assertNotIn("Individueller Betreff", plain)
+        self.assertIn("Verein", plain)
+
     def test_selected_profile_sets_reply_to_without_changing_authenticated_sender(self):
         event = {
             "id": "event-1",
@@ -199,6 +220,7 @@ class AnnualEventMailerTests(unittest.TestCase):
         original_load_documents = mailer.load_event_documents
         original_download = mailer.download_library_asset
         original_upsert = mailer.upsert_delivery
+        original_signature = mailer.event_signature_html
 
         class FakeSMTP:
             def send_message(self, message):
@@ -210,15 +232,20 @@ class AnnualEventMailerTests(unittest.TestCase):
             mailer.load_event_documents = lambda _event: documents
             mailer.download_library_asset = lambda _path, _document_id: b"pdf-data"
             mailer.upsert_delivery = lambda _event, _date, _recipient, status, *args, **kwargs: delivery_statuses.append(status)
+            mailer.event_signature_html = lambda: "<p>Verein</p>"
             mailer.send_event_recipients(event, dt.date(2026, 11, 18), FakeSMTP())
         finally:
             mailer.previous_delivery_statuses = original_previous
             mailer.load_event_documents = original_load_documents
             mailer.download_library_asset = original_download
             mailer.upsert_delivery = original_upsert
+            mailer.event_signature_html = original_signature
 
         self.assertEqual(delivery_statuses, ["sending", "sent"])
         self.assertEqual(len(sent_messages), 1)
+        reminder_body = sent_messages[0].get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("Jahrestag", reminder_body)
+        self.assertNotIn("Wir laden ein", reminder_body)
         attachments = list(sent_messages[0].iter_attachments())
         self.assertEqual(len(attachments), 1)
         self.assertEqual(attachments[0].get_filename(), "Programm.pdf")
@@ -234,6 +261,7 @@ class AnnualEventMailerTests(unittest.TestCase):
         original_previous = mailer.previous_delivery_statuses
         original_documents = mailer.load_event_documents
         original_upsert = mailer.upsert_delivery
+        original_signature = mailer.event_signature_html
         class RejectedSMTP:
             def send_message(self, _message):
                 raise RuntimeError("SMTP 550 mailbox rejected")
@@ -241,11 +269,13 @@ class AnnualEventMailerTests(unittest.TestCase):
             mailer.previous_delivery_statuses = lambda *_args: []
             mailer.load_event_documents = lambda _event: []
             mailer.upsert_delivery = lambda _event, _date, _recipient, status, *args, **kwargs: statuses.append(status)
+            mailer.event_signature_html = lambda: "<p>Verein</p>"
             failures = mailer.send_event_recipients(event, dt.date(2026, 6, 10), RejectedSMTP())
         finally:
             mailer.previous_delivery_statuses = original_previous
             mailer.load_event_documents = original_documents
             mailer.upsert_delivery = original_upsert
+            mailer.event_signature_html = original_signature
         self.assertEqual(statuses, ["sending", "failed"])
         self.assertEqual(len(failures), 1)
         self.assertEqual(failures[0]["recipient"], "bad@example.org")

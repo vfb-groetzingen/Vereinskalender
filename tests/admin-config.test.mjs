@@ -173,8 +173,11 @@ test('Einmaliger Ereignisversand nutzt gespeicherte Empfänger, Outbox und aktiv
   const migration = readFileSync(new URL('../supabase/migration-event-individual-messages.sql', import.meta.url), 'utf-8');
   const worker = readFileSync(new URL('../scripts/send_annual_event_lifecycle_emails.py', import.meta.url), 'utf-8');
   assert.match(annual, /id="ae-send-individual"/);
-  assert.match(annual, /id="ae-send-after-save" type="checkbox"/);
-  assert.match(annual, /const sendAfterSave = !reminderMode && q\('#ae-send-after-save'\)\.checked/);
+  assert.doesNotMatch(annual, /ae-send-after-save/);
+  assert.match(annual, /const shouldSendIndividual = !reminderMode/);
+  assert.match(annual, /body\.trim\(\) !== String\(event\?\.body_html/);
+  assert.match(annual, /sendAnnualEventIndividualMessage\(id\)/);
+  assert.match(annual, /Vorab-Erinnerungen enthalten sie nicht/);
   assert.match(annual, /sendAnnualEventIndividualMessage\(id\)/);
   assert.match(annual, /zuletzt gespeicherte Betreff und Nachricht/);
   assert.match(annual, /confirm\(`Die zuletzt gespeicherte Nachricht/);
@@ -240,7 +243,7 @@ test('Versandstatus jaehrlicher Ereignis-Mails erscheinen im Termin-Aenderungspr
 
 test('Ereignis-Mailworkflow verwendet Europe/Berlin und laeuft nicht zur vollen Stunde', () => {
   const workflow = readFileSync(new URL('../.github/workflows/annual-event-emails.yml', import.meta.url), 'utf-8');
-  assert.match(workflow, /cron: "2-59\/5 \* \* \* \*"/);
+  assert.match(workflow, /cron: "17 6 \* \* \*"/);
   assert.match(workflow, /timezone: "Europe\/Berlin"/);
   assert.doesNotMatch(workflow, /cron: "0 [45] \* \* \*"/);
 });
