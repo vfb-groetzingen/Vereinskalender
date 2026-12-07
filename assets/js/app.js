@@ -751,11 +751,14 @@ function planMonthGrid(range, bookings, useCategoryFilter = true) {
 // Wochenübersicht: sieben feste Tages-Spalten, damit Montag bis Sonntag
 // gemeinsam sichtbar sind, statt eine breite horizontale Stundentimeline.
 function planWeekBoard(range, groups) {
-  const headers = range.days.map((day) => `
-    <div class="week-day-head" role="columnheader">
+  const headers = range.days.map((day) => {
+    const isToday = day.toDateString() === new Date().toDateString();
+    return `
+    <div class="week-day-head ${isToday ? 'is-today' : ''}" data-date="${L.ymd(day)}" role="columnheader">
       <span>${esc(dayName(day))}</span>
       <time datetime="${L.ymd(day)}">${day.getDate()}.${day.getMonth() + 1}.</time>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   const groupRows = groups.map(([title, list]) => {
     if (!list.length) return '';
     const rows = list.map((resource) => {
@@ -781,7 +784,8 @@ function planWeekBoard(range, groups) {
         }).join('');
         const status = daySegments.length ? `${daySegments.length} Belegung(en)` : 'frei';
         const markerCount = dayMarkers.length ? `; ${dayMarkers.length} ganztägige Ereignis(se)` : '';
-        return `<div class="week-day-cell" data-date="${L.ymd(day)}" data-resource-id="${esc(resource.id)}" role="cell" aria-label="${esc(dayLong(day))}: ${status}${markerCount}">${markerHtml}${events || '<span class="week-free">Frei</span>'}</div>`;
+        const isToday = day.toDateString() === new Date().toDateString();
+        return `<div class="week-day-cell ${isToday ? 'is-today' : ''}" data-date="${L.ymd(day)}" data-resource-id="${esc(resource.id)}" role="cell" aria-label="${esc(dayLong(day))}: ${status}${markerCount}">${markerHtml}${events || '<span class="week-free">Frei</span>'}</div>`;
       }).join('');
       return `<div class="week-resource-row" role="row">
         <div class="week-resource-label" role="rowheader"><span class="chip" style="background:${esc(resource.color)}" aria-hidden="true"></span><span>${esc(resource.name)}</span></div>
