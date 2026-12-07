@@ -257,6 +257,41 @@ def build_message(event, recipient, documents=None, signature_html=None):
     return message
 
 
+def format_pre_event_date_range(event, event_date):
+    start = event_date
+    end = start
+    try:
+        if (event.get("recurrence") or "annual") == "once":
+            end = dt.date.fromisoformat(str(event.get("event_end_date") or start.isoformat())[:10])
+        else:
+            end_month = int(event.get("event_end_month") or event.get("event_month") or start.month)
+            end_day = int(event.get("event_end_day") or event.get("event_day") or start.day)
+            end = dt.date(start.year, end_month, end_day)
+            if end < start:
+                end = dt.date(start.year + 1, end_month, end_day)
+    except (TypeError, ValueError):
+        end = start
+    start_text = start.strftime("%d.%m.%Y")
+    end_text = end.strftime("%d.%m.%Y")
+    return start_text if end == start else f"{start_text}\u2013{end_text}"
+
+
+def build_pre_event_reminder_message(event, event_date, recipient, documents=None, signature_html=None):
+    title = str(event.get("title") or "Ereignis").strip() or "Ereignis"
+    date_range = format_pre_event_date_range(event, event_date)
+    body_html = (
+        "<p>Guten Tag,</p>"
+        "<p>hiermit erinnern wir Sie an das bevorstehende Ereignis.</p>"
+        f"<p><strong>Ereignis:</strong> {html.escape(title)}<br>"
+        f"<strong>Datum:</strong> {html.escape(date_range)}</p>"
+    )
+    reminder_event = dict(event)
+    reminder_event["subject"] = f"Erinnerung: {title}"
+    reminder_event["body_html"] = body_html
+    reminder_event["append_signature"] = True
+    return build_message(reminder_event, recipient, documents, signature_html or DEFAULT_SIGNATURE_HTML)
+
+
 def upsert_delivery(event, event_date, recipient, status, sent_at=None, error=None, delivery_kind="reminder"):
     row = {
         "event_id": event["id"],
@@ -403,7 +438,7 @@ def process_test_requests():
             try:
                 events = api(
                     "GET",
-                    "annual_email_events?select=id,title,recurrence,event_date,event_month,event_day,subject,body_html,assets,document_ids,sender_display_name,reply_to_email,sender_profile_id,append_signature"
+                    "annual_email_events?select=id,title,recurrence,event_date,event_end_date,event_month,event_day,event_end_month,event_end_day,subject,body_html,assets,document_ids,sender_display_name,reply_to_email,sender_profile_id,append_signature"
                     f"&id=eq.{request['event_id']}&limit=1",
                 ) or []
                 if not events:
@@ -579,7 +614,7 @@ def send_event_recipients(event, event_date, smtp, send_on_date=False):
     documents = None
     documents_loaded = False
     documents_error = None
-    signature_html = event_signature_html() if event.get("append_signature") is True else None
+    signature_html = event_signature_html() if (not send_on_date or event.get("append_signature") is True) else None
     failures = []
 
     for recipient in recipients:
@@ -597,7 +632,10 @@ def send_event_recipients(event, event_date, smtp, send_on_date=False):
                 documents_loaded = True
             if documents_error:
                 raise RuntimeError(documents_error)
-            message = build_message(event, recipient, documents, signature_html)
+            if send_on_date:
+                message = build_message(event, recipient, documents, signature_html)
+            else:
+                message = build_pre_event_reminder_message(event, event_date, recipient, documents, signature_html)
             send_checked(smtp, message, recipient)
         except Exception as exc:
             try:
@@ -630,7 +668,7 @@ def main():
     now = dt.datetime.now(TZ)
     print(f"Pruefe faellige Ereignis-E-Mails fuer {now.date()} (Europe/Berlin).")
     query = (
-        "annual_email_events?select=id,title,recurrence,event_date,event_month,event_day,recipients,subject,body_html,assets,document_ids,sender_display_name,reply_to_email,sender_profile_id,active,email_on_date,reminder_enabled,reminder_days,append_signature"
+        "annual_email_events?select=id,title,recurrence,event_date,event_end_date,event_month,event_day,event_end_month,event_end_day,recipients,subject,body_html,assets,document_ids,sender_display_name,reply_to_email,sender_profile_id,active,email_on_date,reminder_enabled,reminder_days,append_signature"
         "&active=eq.true"
     )
     candidates = api("GET", query) or []

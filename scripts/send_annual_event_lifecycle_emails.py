@@ -269,6 +269,7 @@ def build_message(item, config):
     if not subject or "\r" in subject or "\n" in subject:
         raise RuntimeError("Ungültige Betreffzeile in der Ereignis-Mailvorlage.")
     template_body = template["body"] or ""
+    has_signature_placeholder = bool(re.search(r"\{\{\s*signature\s*\}\}", template_body))
     template_body = re.sub(r"\{\{\s*signature\s*\}\}", "", template_body)
     rendered_body = render_template(template_body, values)
     rendered_body = re.sub(r"^\s*(?:Zeit|Ort):\s*$", "", rendered_body, flags=re.I | re.M)
@@ -277,10 +278,7 @@ def build_message(item, config):
         raise RuntimeError("Die Ereignis-Mailvorlage enthält keinen Nachrichtentext.")
 
     body_html = text_to_html(rendered_body)
-    event_body = sanitize_html(payload.get("body_html") or "")
-    if event_body:
-        body_html += event_body
-    if use_signature:
+    if use_signature or has_signature_placeholder:
         signature_html = config["signature_html"] or text_to_html(config["signature_text"])
         if signature_html:
             body_html += signature_html
