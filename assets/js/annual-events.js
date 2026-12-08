@@ -203,7 +203,7 @@ function drawCalendar(app, store, setNotice) {
     const dateStr = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const events = monthEvents.filter(({ range }) => range.start <= dateStr && range.end >= dateStr);
     const isToday = dateStr === todayKey;
-    cells.push(`<div class="annual-day ${isToday ? 'is-today' : ''}" data-date="${dateStr}" data-month="${monthCursor.getMonth() + 1}" data-day="${day}"><span class="annual-day-number">${day}</span>${events.map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`);
+    cells.push(`<div class="annual-day ${isToday ? 'is-today' : ''}" data-month="${monthCursor.getMonth() + 1}" data-day="${day}"><span class="annual-day-number">${day}</span>${events.map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`);
   }
   app.innerHTML = `
     <section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div>
@@ -323,14 +323,14 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
       <div class="field"><label for="ae-title">${reminderMode ? 'Erinnerungsname *' : 'Ereignisname *'}</label><input id="ae-title" class="input" maxlength="160" required value="${esc(event?.title || '')}"></div>
       ${reminderMode ? '' : `<div class="field"><label for="ae-recurrence">Wiederholung *</label><select id="ae-recurrence" class="input"><option value="annual" ${selectedRecurrence === 'annual' ? 'selected' : ''}>Jährliche Wiederholung</option><option value="once" ${selectedRecurrence === 'once' ? 'selected' : ''}>Einmalig</option></select><p class="hint">Standard ist die jährliche Wiederholung. Einmalige Ereignisse werden nach drei Jahren gelöscht; bei Jahresereignissen bleiben Wiederholung und Zukunft erhalten, alte Durchläufe und Protokolle werden nach drei Jahren entfernt.</p></div>`}
       <div class="field-row annual-event-location-row ${reminderMode ? 'annual-reminder-hidden' : ''}"><fieldset class="field annual-resource-picker"><legend>Kalender / Plätze / Räume</legend><label class="sr-only" for="ae-resource-search">Räume und Plätze suchen</label><input id="ae-resource-search" class="input" type="search" placeholder="Räume und Plätze suchen"><div id="ae-resource-list" class="annual-resource-list">${eventOnlyOption}${resourceOptions || '<p class="hint">Keine aktiven Räume oder Plätze gefunden.</p>'}</div><p id="ae-resource-count" class="hint" aria-live="polite">${selectedResourceIds.size ? `${selectedResourceIds.size} Kalender ausgewählt.` : 'Nur im Ereigniskalender.'}</p><p class="hint">„Ereignis“ oder keine Raum-/Platz-Auswahl bedeutet nur Ereigniskalender. Eine oder mehrere echte Ressourcen zeigen den ganztägigen, nicht blockierenden Hinweis in den jeweiligen Kalendern.</p></fieldset><div class="field"><label for="ae-category">Kategorie *</label><select id="ae-category" class="input" required>${categoryOptions || '<option value="">Keine Kategorien verfügbar</option>'}</select><p class="hint">Die Kategorie steuert die Farbe des Eintrags und den Kategorienfilter.</p></div></div>
-      <div class="field-row annual-event-date-row"><div class="field"><label id="ae-date-label" for="ae-date">${reminderMode ? 'Mailversandzeitpunkt *' : (selectedRecurrence === 'once' ? 'Startdatum *' : 'Jährlicher Starttag *')}</label><input id="ae-date" class="input ${reminderMode ? 'annual-reminder-date' : ''}" type="date" value="${dateValue}" required><p id="ae-date-hint" class="hint">${reminderMode ? 'Die E-Mail wird am gewählten Datum ab kurz nach Mitternacht deutscher Zeit geprüft. Bei einem Fehler folgen bis Tagesende weitere Versuche im Fünf-Minuten-Abstand. Der 29. Februar gilt nur in Schaltjahren.' : 'Die aktivierte Erinnerung wird am gewählten Vorlaufdatum ab kurz nach Mitternacht deutscher Zeit geprüft. Bei einem Fehler folgen bis Tagesende weitere Versuche im Fünf-Minuten-Abstand. Der 29. Februar gilt nur in Schaltjahren.'}</p></div>
+      <div class="field-row annual-event-date-row"><div class="field"><label id="ae-date-label" for="ae-date">${reminderMode ? 'Mailversandzeitpunkt *' : (selectedRecurrence === 'once' ? 'Startdatum *' : 'Jährlicher Starttag *')}</label><input id="ae-date" class="input ${reminderMode ? 'annual-reminder-date' : ''}" type="date" value="${dateValue}" required><p id="ae-date-hint" class="hint">${reminderMode ? 'Die E-Mail wird jährlich am gewählten Datum gegen 06:00 Uhr deutscher Zeit an die eingetragenen Empfänger versendet. Der 29. Februar gilt nur in Schaltjahren.' : 'Die aktivierte Erinnerung wird 1, 2 oder 7 Tage vor dem Starttag um etwa 06:00 Uhr deutscher Zeit versendet. Der 29. Februar gilt nur in Schaltjahren.'}</p></div>
       <div class="field ${reminderMode ? 'annual-reminder-hidden' : ''}"><label id="ae-end-date-label" for="ae-end-date">${selectedRecurrence === 'once' ? 'Enddatum *' : 'Jährlicher Endtag *'}</label><input id="ae-end-date" class="input" type="date" value="${endDateValue}" required><p id="ae-end-date-hint" class="hint">Der Eintrag erscheint einschließlich Start- und Endtag. Ein jährlicher Zeitraum darf über den Jahreswechsel gehen.</p></div>
       ${reminderMode ? '' : `<div class="field"><label for="ae-subject">Betreffzeile *</label><input id="ae-subject" class="input" maxlength="200" required value="${esc(event?.subject || '')}"></div>`}</div>
       ${reminderMode ? `<div class="field annual-reminder-subject"><label for="ae-subject">Betreffzeile *</label><input id="ae-subject" class="input" maxlength="200" required value="${esc(event?.subject || '')}"></div>` : ''}
       <div class="field"><label for="ae-mail-profile">Antwortprofil</label><select id="ae-mail-profile" class="input">${profileOptions}</select><p class="hint">Der technische Absender bleibt das Strato-Postfach. Antworten gehen an die ausgewählte Adresse.</p></div>
       <div class="field"><fieldset class="annual-recipients"><legend>E-Mail-Empfänger (bis zu 10) *</legend><div id="ae-recipients">${recipients.map((email, i) => recipientRow(email, i)).join('')}</div><button type="button" class="btn btn-small" id="ae-add-recipient">Empfänger hinzufügen</button></fieldset></div>
       ${reminderMode ? `<fieldset class="field annual-automation"><legend>Automatischer jährlicher Versand</legend><p class="hint">Die E-Mail wird am gewählten Datum jedes Jahr automatisch an alle hinterlegten Empfänger versendet. Deaktiviere die Erinnerung, wenn sie nicht mehr versendet werden soll.</p></fieldset>` : `<fieldset class="field annual-automation"><legend>Automatische Ereignis-E-Mails</legend>
-        <p class="hint">Jeder Versandtyp ist einzeln steuerbar. Neue Ereignisse starten mit allen Schaltern aus. Die Nachricht unten wird separat versendet und nicht an automatische Versandarten angehängt.</p>
+        <p class="hint">Jeder Versandtyp ist einzeln steuerbar. Neue Ereignisse starten mit allen Schaltern aus. Der Ereignistext unten wird an die passende Mailvorlage angehängt.</p>
         <label class="check"><input id="ae-confirmation-enabled" type="checkbox" ${event?.confirmation_enabled === true ? 'checked' : ''}> Buchungsbestätigung beim erstmaligen Speichern oder Aktivieren</label>
         <label class="check"><input id="ae-changed-enabled" type="checkbox" ${event?.changed_enabled === true ? 'checked' : ''}> Änderungsmitteilung bei inhaltlichen Änderungen</label>
         <label class="check"><input id="ae-cancelled-enabled" type="checkbox" ${event?.cancelled_enabled === true ? 'checked' : ''}> Absage beim Deaktivieren oder Löschen</label>
@@ -338,10 +338,10 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
         <div class="field-row"><div class="field"><label for="ae-reminder-days">Erinnerungsvorlauf</label><select id="ae-reminder-days" class="input"><option value="1" ${Number(event?.reminder_days || 1) === 1 ? 'selected' : ''}>1 Tag vorher</option><option value="2" ${Number(event?.reminder_days || 1) === 2 ? 'selected' : ''}>2 Tage vorher</option><option value="7" ${Number(event?.reminder_days || 1) === 7 ? 'selected' : ''}>7 Tage vorher</option></select></div></div>
         <p class="hint">Die Standardsignatur steht bei neuen Ereignissen direkt im Nachrichtentext und kann dort bearbeitet oder entfernt werden. Bei älteren Ereignissen wird eine bisherige Versand-Signatur beim Bearbeiten in den Text übernommen. Die globale Aktivierung der Buchungsvorlagen steuert diese Ereignis-Schalter nicht. „Ereignis aktiv“ ist zusätzlich der Master.</p>
       </fieldset>`}
-      <div class="field"><div class="annual-message-heading"><label>Nachricht *</label></div><div class="annual-editor-toolbar" role="toolbar" aria-label="Text formatieren">
+      <div class="field"><div class="annual-message-heading"><label>Nachricht *</label>${reminderMode ? '' : '<label class="check annual-send-after-save"><input id="ae-send-after-save" type="checkbox"> Wird direkt nach dem Speichern verschickt.</label>'}</div><div class="annual-editor-toolbar" role="toolbar" aria-label="Text formatieren">
         <button type="button" class="btn btn-small" data-command="bold" aria-label="Fett">Fett</button><button type="button" class="btn btn-small" data-command="italic" aria-label="Kursiv">Kursiv</button><button type="button" class="btn btn-small" data-command="underline" aria-label="Unterstrichen">Unterstrichen</button><button type="button" class="btn btn-small" data-command="insertUnorderedList">Aufzählung</button><button type="button" class="btn btn-small" data-command="insertOrderedList">Nummerierung</button>
         <button type="button" class="btn btn-small" id="ae-add-link">Link</button><button type="button" class="btn btn-small" id="ae-add-image">Bild einbetten</button><button type="button" class="btn btn-small" id="ae-add-file">Anhang hinzufügen</button><button type="button" class="btn btn-small" id="ae-insert-signature">Signatur einfügen</button></div>
-        <div id="ae-body" class="annual-editor" contenteditable="true" role="textbox" aria-label="Formatierte E-Mail-Nachricht" aria-multiline="true">${safeHtml(initialBody)}</div><p class="hint">${reminderMode ? 'Die Nachricht wird am jährlichen Fälligkeitstag automatisch an die gespeicherten Empfänger gesendet. Bilder werden auf maximal 1600 Pixel verkleinert; Bilder und Anhänge zusammen höchstens 5 MB.' : 'Die Standardsignatur ist bei neuen Ereignissen bereits eingefügt. Die individuelle Nachricht wird beim Anlegen und nach inhaltlicher &Auml;nderung eines aktiven Ereignisses einmalig separat versendet. Automatische Best&auml;tigungen, &Auml;nderungsmitteilungen, Absagen und Vorab-Erinnerungen enthalten sie nicht. F&uuml;r einen erneuten Versand dient der Button. Bilder werden auf maximal 1600 Pixel verkleinert; Bilder und Anhänge zusammen höchstens 5 MB.'}</p>
+        <div id="ae-body" class="annual-editor" contenteditable="true" role="textbox" aria-label="Formatierte E-Mail-Nachricht" aria-multiline="true">${safeHtml(initialBody)}</div><p class="hint">${reminderMode ? 'Die Nachricht wird am jährlichen Fälligkeitstag automatisch an die gespeicherten Empfänger gesendet. Bilder werden auf maximal 1600 Pixel verkleinert; Bilder und Anhänge zusammen höchstens 5 MB.' : 'Die Standardsignatur ist bei neuen Ereignissen bereits eingefügt. Wenn das Kästchen aktiviert ist, wird die Nachricht nach erfolgreichem Speichern einmalig eingereiht; der tatsächliche Versand erfolgt beim nächsten Workflow-Lauf (üblicherweise innerhalb von etwa 5 Minuten). Ohne Häkchen wird beim Speichern nichts zusätzlich versendet. Bilder werden auf maximal 1600 Pixel verkleinert; Bilder und Anhänge zusammen höchstens 5 MB.'}</p>
       </div>
       <input type="file" id="ae-image-file" accept="image/*" hidden><input type="file" id="ae-attach-file" accept="application/pdf,image/jpeg,image/png,image/webp" hidden>
       <div class="field"><strong>Dateien des Ereignisses</strong><ul id="ae-assets" class="annual-assets"></ul><p id="ae-size" class="hint"></p></div>
@@ -389,8 +389,8 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
     q('#ae-date-label').textContent = reminderMode ? 'Mailversandzeitpunkt *' : (once ? 'Startdatum *' : 'Jährlicher Starttag *');
     q('#ae-end-date-label').textContent = once ? 'Enddatum *' : 'Jährlicher Endtag *';
     q('#ae-date-hint').textContent = reminderMode
-      ? 'Die E-Mail wird am gewählten Datum ab kurz nach Mitternacht deutscher Zeit geprüft. Bei einem Fehler folgen bis Tagesende weitere Versuche im Fünf-Minuten-Abstand. Der 29. Februar gilt nur in Schaltjahren.'
-      : 'Die aktivierte Erinnerung wird am gewählten Vorlaufdatum ab kurz nach Mitternacht deutscher Zeit geprüft. Bei einem Fehler folgen bis Tagesende weitere Versuche im Fünf-Minuten-Abstand. Der 29. Februar gilt nur in Schaltjahren.';
+      ? 'Die E-Mail wird jährlich am gewählten Datum gegen 06:00 Uhr deutscher Zeit an die eingetragenen Empfänger versendet. Der 29. Februar gilt nur in Schaltjahren.'
+      : 'Die aktivierte Erinnerung wird 1, 2 oder 7 Tage vor dem Starttag um etwa 06:00 Uhr deutscher Zeit versendet. Der 29. Februar gilt nur in Schaltjahren.';
     if (!reminderMode) q('#ae-end-date-hint').textContent = 'Der Eintrag erscheint einschließlich Start- und Endtag. Ein jährlicher Zeitraum darf über den Jahreswechsel gehen.';
   };
   if (!reminderMode) q('#ae-recurrence').addEventListener('change', syncRecurrenceUI);
@@ -622,7 +622,7 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
     const totalBytes = fileTotal(assets) + selectedDocs.reduce((sum, document) => sum + Number(document.file_size || 0), 0);
     if (totalBytes > MAX_BYTES) return msg('Bilder und Anhänge dürfen zusammen höchstens 5 MB groß sein.');
     q('#ae-save').disabled = true;
-    const shouldSendIndividual = !reminderMode && (!event || body.trim() !== String(event?.body_html || '').trim());
+    const sendAfterSave = !reminderMode && q('#ae-send-after-save').checked;
     const eventActive = q('#ae-active').checked;
     try {
       const profile = profiles.find((item) => item.id === q('#ae-mail-profile').value) || profiles[0];
@@ -651,20 +651,24 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
         catch (cleanupError) { cleanupWarning = true; console.warn('Eine entfernte Ereignisdatei konnte nicht bereinigt werden.', cleanupError); }
       }
       let queuedCount = 0;
-      const individualSkippedInactive = shouldSendIndividual && !eventActive;
-      if (shouldSendIndividual && eventActive) {
+      if (sendAfterSave) {
+        if (!eventActive) {
+          msg('Ereignis wurde gespeichert, aber nicht versendet: Für den Versand muss es aktiv sein. Aktiviere es und speichere erneut mit gesetztem Kästchen.');
+          q('#ae-save').disabled = false;
+          return;
+        }
         try {
           const result = await store.sendAnnualEventIndividualMessage(id);
           queuedCount = Number(Array.isArray(result) ? result[0] : result);
           if (!Number.isFinite(queuedCount) || queuedCount < 1) throw new Error('Es wurden keine Empfänger in die Versandwarteschlange gestellt.');
         } catch (sendError) {
-          msg(`Ereignis wurde gespeichert, die individuelle Nachricht aber nicht bestätigt eingereiht: ${sendError.message || 'Unbekannter Fehler'}. Prüfe das Versandprotokoll; für einen erneuten Versuch nutze den Button.`);
+          msg(`Ereignis wurde gespeichert, die Nachricht aber nicht bestätigt eingereiht: ${sendError.message || 'Unbekannter Fehler'}. Prüfe das Versandprotokoll, bevor du erneut speicherst.`);
           q('#ae-save').disabled = false;
           return;
         }
       }
       dialog.close();
-      const successMessage = queuedCount ? `Ereignis gespeichert; ${queuedCount} individuelle Nachricht${queuedCount === 1 ? '' : 'en'} für den nächsten Workflow-Lauf eingereiht.` : individualSkippedInactive ? 'Ereignis gespeichert; die individuelle Nachricht wurde nicht versendet, weil das Ereignis inaktiv ist.' : (reminderMode ? 'Erinnerung wurde gespeichert. Der jährliche Versand ist aktiviert.' : 'Ereignis wurde gespeichert.');
+      const successMessage = queuedCount ? `Ereignis gespeichert; ${queuedCount} individuelle Nachricht${queuedCount === 1 ? '' : 'en'} für den nächsten Workflow-Lauf eingereiht.` : (reminderMode ? 'Erinnerung wurde gespeichert. Der jährliche Versand ist aktiviert.' : 'Ereignis wurde gespeichert.');
       setNotice('ok', cleanupWarning ? `${successMessage} Eine entfernte Datei konnte nicht bereinigt werden.` : successMessage);
       monthCursor = new Date(recurrence === 'once' ? year : monthCursor.getFullYear(), month - 1, 1);
       await rerenderPage();

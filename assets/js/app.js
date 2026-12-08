@@ -5,8 +5,7 @@ import { ROOT, loadSeed, createStore, friendlyError } from './data.js';
 import { createQrMatrix, qrMatrixToSvgDataUrl, qrMatrixToPngDataUrl } from './qr-generator.js';
 import { renderAnnualEvents } from './annual-events.js';
 import { calendarColorsForResources, calendarColorStyles, normalizeCalendarColor } from './calendar-colors.js';
-import { DEFAULT_ADMIN_NAV, DEFAULT_CONFIG_NAV, normaliseMenu, mountConfiguration, requestHelpEditorNavigation } from './admin-config.js';
-import { HELP_MARKDOWN } from './help-content.js';
+import { DEFAULT_ADMIN_NAV, DEFAULT_CONFIG_NAV, normaliseMenu, mountConfiguration } from './admin-config.js';
 
 const HOUR_PX = 48;          // Kalender: Pixel je Stunde
 const TL_HOUR_PX = 40;       // Belegungsplan: Pixel je Stunde
@@ -15,8 +14,6 @@ const DS = CONFIG.DAY_START;
 const DE = CONFIG.DAY_END;
 const BASE = CONFIG.BASE_PATH.replace(/\/$/, '');
 const HOME = BASE + '/';
-let lastAppLocation = location.pathname + location.search;
-let navigationGuardInProgress = false;
 const LOGO_URL = new URL('assets/images/vfb-groetzingen-logo.jpg', ROOT).href;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = L.escapeHtml;
@@ -68,7 +65,6 @@ function parseRoute() {
   if (p === '/admin') return { name: 'admin', section: new URLSearchParams(location.search).get('section') || 'overview', config: new URLSearchParams(location.search).get('config') || 'general' };
   if (p === '/ereignisse') return { name: 'annualEvents' };
   if (p === '/kalender-abonnieren') return { name: 'calendarSubscription' };
-  if (p === '/hilfe') return { name: 'help' };
   const m = p.match(/^\/raeume\/([a-z0-9-]+)$/);
   if (m) {
     const res = S.resources.find((r) => r.slug === m[1]);
@@ -77,19 +73,11 @@ function parseRoute() {
   return { name: '404' };
 }
 
-async function go(path, { replace = false } = {}) {
-  if (navigationGuardInProgress) return;
-  navigationGuardInProgress = true;
-  try {
-    if (!(await requestHelpEditorNavigation())) return;
-    const url = BASE + path;
-    if (replace) history.replaceState(null, '', url); else history.pushState(null, '', url);
-    lastAppLocation = location.pathname + location.search;
-    window.scrollTo(0, 0);
-    render();
-  } finally {
-    navigationGuardInProgress = false;
-  }
+function go(path, { replace = false } = {}) {
+  const url = BASE + path;
+  if (replace) history.replaceState(null, '', url); else history.pushState(null, '', url);
+  window.scrollTo(0, 0);
+  render();
 }
 
 document.addEventListener('click', (e) => {
@@ -106,24 +94,7 @@ document.addEventListener('click', (e) => {
   const bulkDeleteButton = e.target.closest('[data-bulk-delete]');
   if (bulkDeleteButton) { e.preventDefault(); openBulkDeleteDialog(); }
 });
-window.addEventListener('popstate', async () => {
-  const nextLocation = location.pathname + location.search;
-  if (navigationGuardInProgress) {
-    history.pushState(null, '', lastAppLocation);
-    return;
-  }
-  navigationGuardInProgress = true;
-  try {
-    if (!(await requestHelpEditorNavigation())) {
-      history.pushState(null, '', lastAppLocation);
-      return;
-    }
-    lastAppLocation = nextLocation;
-    render();
-  } finally {
-    navigationGuardInProgress = false;
-  }
-});
+window.addEventListener('popstate', () => render());
 
 // ---------- Hilfen ----------
 function setNotice(type, text) {
@@ -228,7 +199,6 @@ function renderHeader() {
         <a href="${HOME}" data-link="/">Start</a>
         <a href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt" aria-label="Gesamtbelegungsplan">Gesamtbelegungsplan</a>
         <a href="${BASE}/kalender-abonnieren" data-link="/kalender-abonnieren">Kalender abonnieren</a>
-        <a href="${BASE}/hilfe" data-link="/hilfe">Hilfe</a>
         ${eventsLink}
         ${adminLink}
       </nav>
@@ -880,10 +850,8 @@ async function renderCombinedPlan() {
   const resourceGroups = [['Räume', S.resources.filter((r) => r.type === 'raum')], ['Plätze', S.resources.filter((r) => r.type === 'platz')]];
   const filters = resourceGroups.map(([title, list]) => list.length ? `<fieldset class="combined-filter-group"><legend>${title}</legend><ul class="check-list">${list.map((resource) => `<li><label class="check"><input type="checkbox" data-combined-resource="${esc(resource.id)}" ${S.hiddenRes.has(resource.id) ? '' : 'checked'}><span class="combined-color-swatch" style="--resource-color:${esc(resource.color || '#4a5568')}" aria-hidden="true"></span><span>${esc(resource.name)}</span></label></li>`).join('')}</ul></fieldset>` : '').join('');
   const legend = visible.map((resource) => `<li><span class="combined-color-swatch" style="--resource-color:${esc(resource.color || '#4a5568')}" aria-hidden="true"></span>${esc(resource.name)}</li>`).join('');
-  const combinedPlanTitle = S.publicContent?.combined_plan_title || 'Gesamtbelegungsplan';
-  const combinedPlanIntro = S.publicContent?.combined_plan_intro || 'Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.';
   app.innerHTML = `
-    <header class="page-head combined-page-head"><div><p class="crumbs">Belegungsplan</p><h1>${esc(combinedPlanTitle)}</h1><p class="muted">${esc(combinedPlanIntro)}</p></div>
+    <header class="page-head combined-page-head"><div><p class="crumbs">Belegungsplan</p><h1>Gesamtbelegungsplan</h1><p class="muted">Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.</p></div>
       <div class="page-actions combined-actions"><a class="btn btn-ghost" href="${BASE}/belegungsplan" data-link="/belegungsplan">Zum Belegungsplan</a><button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>${isEditor() ? '<button type="button" class="btn" id="combined-import">Spiele importieren</button>' : ''}${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}${isEditor() ? '<button type="button" class="btn btn-primary" id="combined-new">Neuer Termin</button>' : ''}<button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button></div>
     </header>
     <div class="combined-layout">
@@ -1534,143 +1502,6 @@ function renderCalendarSubscription() {
   };
 }
 
-
-function safeHelpHref(raw) {
-  const value = String(raw || '').trim();
-  if (!value || /[\u0000-\u001f\u007f]/.test(value)) return '';
-  if (value.startsWith('#')) return /^#[A-Za-z0-9_.:-]*$/.test(value) ? value : '';
-  try {
-    const resolved = new URL(value, ROOT);
-    return ['http:', 'https:', 'mailto:'].includes(resolved.protocol) ? resolved.href : '';
-  } catch { return ''; }
-}
-
-function safeHelpImage(raw) {
-  const value = String(raw || '').trim().replace(/^\/+/, '');
-  if (!/^assets\/help\/media\/[A-Za-z0-9._/-]+$/.test(value) || value.split('/').includes('..')) return '';
-  try {
-    const resolved = new URL(value, ROOT);
-    return resolved.origin === ROOT.origin ? resolved.href : '';
-  } catch { return ''; }
-}
-
-function renderHelpInline(value) {
-  const text = String(value ?? '');
-  const pattern = /(!?)\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\+\+([^+\n]+)\+\+|\*([^*\n]+)\*/g;
-  let result = '';
-  let offset = 0;
-  for (const match of text.matchAll(pattern)) {
-    result += esc(text.slice(offset, match.index));
-    if (match[1] === '!') {
-      const src = safeHelpImage(match[3]);
-      result += src
-        ? `<img src="${esc(src)}" alt="${esc(match[2])}" loading="lazy" style="display:block;max-width:100%;height:auto;margin:1rem auto;border-radius:8px">`
-        : esc(match[2]);
-    } else if (match[2] !== undefined) {
-      const href = safeHelpHref(match[3]);
-      if (!href) result += esc(match[2]);
-      else {
-        let external = false;
-        try { external = new URL(href, ROOT).origin !== ROOT.origin; } catch {}
-        result += `<a href="${esc(href)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${esc(match[2])}</a>`;
-      }
-    } else if (match[4] !== undefined) result += `<strong>${esc(match[4])}</strong>`;
-    else if (match[5] !== undefined) result += `<strong>${esc(match[5])}</strong>`;
-    else if (match[6] !== undefined) result += `<code>${esc(match[6])}</code>`;
-    else if (match[7] !== undefined) result += `<u>${esc(match[7])}</u>`;
-    else result += `<em>${esc(match[8])}</em>`;
-    offset = match.index + match[0].length;
-  }
-  return result + esc(text.slice(offset));
-}
-
-function helpHeadingId(value) {
-  const slug = String(value || '').toLocaleLowerCase('de-DE').normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  return slug || 'hilfe-abschnitt';
-}
-
-function helpListItem(line) {
-  return String(line || '').match(/^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/);
-}
-
-function renderHelpMarkdown(markdown) {
-  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
-  const blocks = [];
-  const isTableRule = (line) => /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line || '');
-  const splitTable = (line) => String(line).trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
-  const isBlockStart = (line, next = '') => /^\s{0,3}#{1,6}\s+/.test(line)
-    || /^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)
-    || Boolean(helpListItem(line))
-    || (String(line).trim().startsWith('|') && isTableRule(next));
-
-  for (let i = 0; i < lines.length;) {
-    const line = lines[i];
-    if (!line.trim()) { i++; continue; }
-
-    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
-    if (heading) {
-      const level = Math.min(6, heading[1].length + 1);
-      blocks.push(`<h${level} id="${esc(helpHeadingId(heading[2]))}">${renderHelpInline(heading[2])}</h${level}>`);
-      i++;
-      continue;
-    }
-    if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)) { blocks.push('<hr>'); i++; continue; }
-
-    if (String(line).trim().startsWith('|') && i + 1 < lines.length && isTableRule(lines[i + 1])) {
-      const headers = splitTable(line);
-      i += 2;
-      const rows = [];
-      while (i < lines.length && String(lines[i]).trim().startsWith('|')) {
-        rows.push(splitTable(lines[i]));
-        i++;
-      }
-      const cellStyle = 'padding:.55rem .7rem;border:1px solid #d5dde7;text-align:left;vertical-align:top';
-      blocks.push(`<div style="max-width:100%;overflow-x:auto"><table style="width:100%;border-collapse:collapse;margin:1rem 0"><thead><tr>${headers.map((cell) => `<th scope="col" style="${cellStyle};background:#e6f0fa">${renderHelpInline(cell)}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${headers.map((_, n) => `<td style="${cellStyle}">${renderHelpInline(row[n] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
-      continue;
-    }
-
-    const firstItem = helpListItem(line);
-    if (firstItem) {
-      const ordered = Boolean(firstItem[2]);
-      const items = [];
-      while (i < lines.length) {
-        const item = helpListItem(lines[i]);
-        if (item && Boolean(item[2]) === ordered) {
-          items.push(`<li>${renderHelpInline(item[3])}</li>`);
-          i++;
-          continue;
-        }
-        if (!String(lines[i] || '').trim()) {
-          let next = i;
-          while (next < lines.length && !String(lines[next] || '').trim()) next++;
-          const nextItem = helpListItem(lines[next]);
-          if (nextItem && Boolean(nextItem[2]) === ordered) { i = next; continue; }
-        }
-        break;
-      }
-      const tag = ordered ? 'ol' : 'ul';
-      blocks.push(`<${tag}>${items.join('')}</${tag}>`);
-      continue;
-    }
-
-    const paragraph = [line.trim()];
-    i++;
-    while (i < lines.length && String(lines[i] || '').trim() && !isBlockStart(lines[i], lines[i + 1] || '')) {
-      paragraph.push(lines[i].trim());
-      i++;
-    }
-    blocks.push(`<p>${renderHelpInline(paragraph.join(' '))}</p>`);
-  }
-  return blocks.join('\n');
-}
-
-function renderHelp() {
-  const saved = typeof S.publicContent?.help_markdown === 'string' ? S.publicContent.help_markdown : '';
-  const markdown = saved.trim() ? saved : HELP_MARKDOWN;
-  app.innerHTML = `<header class="page-head"><div><h1>Hilfe</h1><p class="muted">Bedienungshandbuch für Bearbeiter und Administratoren.</p></div></header><article class="section" aria-label="Bedienungshandbuch">${renderHelpMarkdown(markdown)}</article>`;
-}
-
 // ---------- Import ----------
 function openImport(selectedResource = null) {
   const defaultCategory = S.categories.find((c) => c.name.toLowerCase() === 'spiel') || S.categories[0];
@@ -2182,11 +2013,16 @@ async function renderAdmin() {
   const auditEntities = [...new Set(audit.map((entry) => entry.entity_type).filter(Boolean))].sort();
   const auditActions = [...new Set(audit.map((entry) => entry.action).filter(Boolean))].sort();
   const auditUsers = [...new Set(audit.map((entry) => entry.actor_email).filter(Boolean))].sort();
-  const auditEntityLabel = (value) => value === 'annual_event_email' ? 'Ereignis-Mail' : value;
+  const auditEntityLabel = (value) => ({
+    annual_event: 'Kalenderereignis', annual_event_email: 'Ereignis-Mail', booking_email: 'Buchungs-E-Mail'
+  })[value] || value;
   const auditActionLabel = (value) => ({
     created: 'Erstellt', updated: 'Ge\u00e4ndert', deleted: 'Gel\u00f6scht',
-    mail_sending: 'Versand gestartet', mail_sent: 'Versand erfolgreich', mail_failed: 'Versand fehlgeschlagen'
+    mail_sending: 'Versand gestartet', mail_sent: 'Versand erfolgreich', mail_failed: 'Versand fehlgeschlagen', mail_skipped: 'Versand \u00fcbersprungen'
   })[value] || value;
+  const auditMailKindLabel = (value) => ({
+    confirmation: 'Buchungsbestätigung', changed: 'Änderungsmitteilung', cancelled: 'Absage', reminder: 'Erinnerung'
+  })[value] || value || 'Buchungs-E-Mail';
   const auditResourceIds = (...snapshots) => [...new Set(snapshots.flatMap((snapshot) => {
     if (!snapshot) return [];
     const ids = Array.isArray(snapshot.resource_ids) ? snapshot.resource_ids : snapshot.resource_ids ? [snapshot.resource_ids] : [];
@@ -2222,10 +2058,15 @@ async function renderAdmin() {
     const resourceNames = ids.map((id) => S.allResources.find((r) => r.id === id)?.name || id);
     const calendarLabel = resourceNames.join(', ') || snapshot.resource_name || '—';
     const isEmailDelivery = entry.entity_type === 'annual_event_email';
-    const label = isEmailDelivery ? (snapshot.event_title || 'Ereignis-Mail') : entry.entity_type === 'booking' ? (snapshot.title || 'Termin') : entry.entity_type === 'site_configuration' ? 'Konfiguration' : entry.entity_type === 'public_site_content' ? 'Besucher-/Rechtstext' : entry.entity_type === 'event_documents' ? (snapshot.title || snapshot.file_name || 'Dokument') : entry.entity_type || 'Eintrag';
+    const isBookingEmailDelivery = entry.entity_type === 'booking_email';
+    const label = isEmailDelivery ? (snapshot.event_title || 'Ereignis-Mail') : isBookingEmailDelivery ? (snapshot.title || 'Buchungs-E-Mail') : entry.entity_type === 'annual_event' ? (snapshot.title || 'Kalenderereignis') : entry.entity_type === 'booking' ? (snapshot.title || 'Termin') : entry.entity_type === 'site_configuration' ? 'Konfiguration' : entry.entity_type === 'public_site_content' ? 'Besucher-/Rechtstext' : entry.entity_type === 'event_documents' ? (snapshot.title || snapshot.file_name || 'Dokument') : entry.entity_type || 'Eintrag';
     const actionLabel = auditActionLabel(entry.action);
-    const statusLabel = ({ sending: 'Wird versendet', sent: 'Versendet', failed: 'Fehlgeschlagen' })[snapshot.status] || snapshot.status || '';
-    const subLabel = isEmailDelivery ? `${snapshot.recipient ? `Empfaenger: ${snapshot.recipient}` : 'Kein Empfaenger'}${statusLabel ? ` · Status: ${statusLabel}` : ''}` : '';
+    const statusLabel = ({ sending: 'Wird versendet', sent: 'Versendet', failed: 'Fehlgeschlagen', skipped: '\u00dcbersprungen' })[snapshot.status] || snapshot.status || '';
+    const subLabel = isEmailDelivery
+      ? `${snapshot.recipient ? `Empfaenger: ${snapshot.recipient}` : 'Kein Empfaenger'}${statusLabel ? ` · Status: ${statusLabel}` : ''}`
+      : isBookingEmailDelivery
+        ? `Typ: ${auditMailKindLabel(snapshot.kind)}${snapshot.recipient ? ` · Empfänger: ${snapshot.recipient}` : ''}${statusLabel ? ` · Status: ${statusLabel}` : ''}`
+        : '';
     const beforeDate = auditDateValue(before);
     const afterDate = auditDateValue(after);
     const beforeDateLabel = formatAuditDate(beforeDate);
@@ -2236,22 +2077,19 @@ async function renderAdmin() {
     const destination = entry.action === 'deleted' ? (before || after) : (after || before);
     const destinationIds = auditResourceIds(destination);
     const destinationDate = auditDateValue(destination);
-    const destinationResources = destinationIds
-      .map((id) => S.resources.find((resource) => resource.id === id))
-      .filter((resource) => resource?.slug);
+    const destinationResource = destinationIds.length === 1
+      ? S.resources.find((resource) => resource.id === destinationIds[0])
+      : null;
     const dateKey = auditDateKey(destinationDate);
-    const jumpLinks = entry.entity_type === 'booking' && dateKey
-      ? destinationResources.map((resource) => {
-        const jumpRoute = `/raeume/${encodeURIComponent(resource.slug)}?date=${dateKey}&view=week`;
-        const jumpHref = `${BASE}${jumpRoute}`;
-        const linkText = destinationResources.length > 1
-          ? `Kalenderwoche öffnen – ${resource.name}`
-          : 'Kalenderwoche öffnen';
-        return `<a class="audit-calendar-jump" href="${esc(jumpHref)}" data-link="${esc(jumpRoute)}">${esc(linkText)}</a>`;
-      }).join('<br>')
+    const jumpRoute = entry.entity_type === 'booking' && destinationResource?.slug && dateKey
+      ? `/raeume/${encodeURIComponent(destinationResource.slug)}?date=${dateKey}&view=week`
+      : null;
+    const jumpHref = jumpRoute ? `${BASE}${jumpRoute}` : null;
+    const jumpLink = jumpRoute
+      ? `<a class="audit-calendar-jump" href="${esc(jumpHref)}" data-link="${esc(jumpRoute)}">Kalenderwoche öffnen</a>`
       : '';
     const detail = JSON.stringify({ vorher: entry.before_data, nachher: entry.after_data }, null, 2);
-    return `<tr data-audit-row data-action="${esc(entry.action)}" data-entity="${esc(entry.entity_type)}" data-user="${esc(entry.actor_email || '')}" data-date="${esc(entry.occurred_at)}" data-resources="${esc(ids.join(','))}"><td>${esc(new Date(entry.occurred_at).toLocaleString('de-DE'))}</td><td>${esc(entry.actor_email || 'System')}</td><td>${esc(actionLabel)} · ${esc(auditEntityLabel(entry.entity_type))}</td><td>${esc(calendarLabel)}</td><td><span>${esc(dateLabel)}</span>${jumpLinks ? `<br>${jumpLinks}` : ''}</td><td>${esc(label)}${subLabel ? `<br><span class="muted">${esc(subLabel)}</span>` : ''}</td><td><details><summary>Details</summary><pre class="audit-json">${esc(detail)}</pre></details></td></tr>`;
+    return `<tr data-audit-row data-action="${esc(entry.action)}" data-entity="${esc(entry.entity_type)}" data-user="${esc(entry.actor_email || '')}" data-date="${esc(entry.occurred_at)}" data-resources="${esc(ids.join(','))}"><td>${esc(new Date(entry.occurred_at).toLocaleString('de-DE'))}</td><td>${esc(entry.actor_email || 'System')}</td><td>${esc(actionLabel)} · ${esc(auditEntityLabel(entry.entity_type))}</td><td>${esc(calendarLabel)}</td><td><span>${esc(dateLabel)}</span>${jumpLink}</td><td>${esc(label)}${subLabel ? `<br><span class="muted">${esc(subLabel)}</span>` : ''}</td><td><details><summary>Details</summary><pre class="audit-json">${esc(detail)}</pre></details></td></tr>`;
   }).join('');
 
   let content = '';
@@ -2435,13 +2273,12 @@ async function render() {
     else if (route.name === 'admin') await renderAdmin();
     else if (route.name === 'annualEvents') await renderAnnualEvents(app, S.store, setNotice);
     else if (route.name === 'calendarSubscription') renderCalendarSubscription();
-    else if (route.name === 'help') renderHelp();
     else renderNotFound();
   } catch (err) {
     app.innerHTML = `<p class="notice notice-error">Die Daten konnten nicht geladen werden: ${esc(friendlyError(err))}</p>`;
   }
   renderNotice();
-  document.title = (route.name === 'room' ? route.res.name + ' · ' : route.name === 'plan' ? 'Belegungsplan · ' : route.name === 'combinedPlan' ? (S.publicContent?.combined_plan_title || 'Gesamtbelegungsplan') + ' · ' : route.name === 'admin' ? 'Administration · ' : route.name === 'annualEvents' ? 'Ereignisse · ' : route.name === 'calendarSubscription' ? 'Kalender abonnieren · ' : route.name === 'help' ? 'Hilfe · ' : '') + S.seed.settings.vereins_name;
+  document.title = (route.name === 'room' ? route.res.name + ' · ' : route.name === 'plan' ? 'Belegungsplan · ' : route.name === 'combinedPlan' ? 'Gesamtbelegungsplan · ' : route.name === 'admin' ? 'Administration · ' : route.name === 'annualEvents' ? 'Ereignisse · ' : route.name === 'calendarSubscription' ? 'Kalender abonnieren · ' : '') + S.seed.settings.vereins_name;
 }
 
 async function boot() {
