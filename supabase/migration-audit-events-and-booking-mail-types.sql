@@ -20,19 +20,39 @@ begin
   v_email := nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'email';
 
   if tg_op = 'INSERT' then
-    v_after := to_jsonb(new);
+    v_after := to_jsonb(new) || jsonb_build_object(
+      'resource_names', coalesce((
+        select jsonb_agg(r.name order by r.name)
+        from public.resources r where r.id = any(new.resource_ids)
+      ), '[]'::jsonb)
+    );
     v_id := new.id::text;
     v_action := 'created';
   elsif tg_op = 'UPDATE' then
-    v_before := to_jsonb(old);
-    v_after := to_jsonb(new);
+    v_before := to_jsonb(old) || jsonb_build_object(
+      'resource_names', coalesce((
+        select jsonb_agg(r.name order by r.name)
+        from public.resources r where r.id = any(old.resource_ids)
+      ), '[]'::jsonb)
+    );
+    v_after := to_jsonb(new) || jsonb_build_object(
+      'resource_names', coalesce((
+        select jsonb_agg(r.name order by r.name)
+        from public.resources r where r.id = any(new.resource_ids)
+      ), '[]'::jsonb)
+    );
     if (v_after - 'updated_at') is not distinct from (v_before - 'updated_at') then
       return new;
     end if;
     v_id := new.id::text;
     v_action := 'updated';
   else
-    v_before := to_jsonb(old);
+    v_before := to_jsonb(old) || jsonb_build_object(
+      'resource_names', coalesce((
+        select jsonb_agg(r.name order by r.name)
+        from public.resources r where r.id = any(old.resource_ids)
+      ), '[]'::jsonb)
+    );
     v_id := old.id::text;
     v_action := 'deleted';
   end if;
