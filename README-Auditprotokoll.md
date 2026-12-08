@@ -1,19 +1,19 @@
-# Auditprotokoll: Ereigniskontext und Direktlink
+# Auditprotokoll: Kalendername und Ereignislink
 
 ## Aenderungen
-- Kalenderereignisse zeigen im Termin-Aenderungsprotokoll den zugeordneten Kalender bzw. die Ressourcennamen. Ereignisse ohne Raum-/Platzzuordnung werden als "Ereigniskalender" angezeigt.
-- Einmalige, jaehrliche und mehrtaegige Ereignisdaten werden in der Termin-Spalte angezeigt.
-- "Ereignis oeffnen" fuehrt bei noch vorhandenen Ereignissen direkt zum Bearbeitungsdialog. Geloeschte Ereignisse verweisen auf den Ereigniskalender.
-- Mailstatus von Buchungsmails bleibt mit Typ, Empfaenger und Status nachvollziehbar.
-- Die Tagesmarkierung aus dem vorherigen Update bleibt enthalten.
+- Protokollzeilen ermitteln die Kalenderressourcen aus dem Audit-Snapshot oder ersatzweise aus dem aktuellen Ereignisdatensatz. Ereignisse ohne Ressourcen erscheinen als "Ereigniskalender".
+- Einmalige, jaehrliche und mehrtaegige Ereignisdaten werden angezeigt.
+- Die Ereignis-ID wird aus dem Protokollfeld oder dem Snapshot genommen. Der Link oeffnet vorhandene Ereignisse direkt im Bearbeitungsdialog; geloeschte oder nicht mehr auffindbare Eintraege fuehren zum Ereigniskalender.
+- Die Datenbankmigration speichert die Ressourcennamen kuenftig direkt im Ereignis-Snapshot.
+- Mailtypen und Tagesmarkierung aus den vorherigen Aenderungen bleiben enthalten.
 
 ## Installation
 1. Vor dem Einspielen eine Sicherung des Projektstands und der Datenbank erstellen.
-2. Falls noch nicht geschehen, `supabase/migration-audit-events-and-booking-mail-types.sql` im Supabase SQL Editor ausfuehren. Die Migration setzt voraus, dass `admin_audit_log`, `annual_email_events` und `booking_email_outbox` bereits existieren; sie kann wiederholt ausgefuehrt werden.
+2. Die Datei `supabase/migration-audit-events-and-booking-mail-types.sql` im Supabase SQL Editor erneut ausfuehren. Damit wird die bestehende Triggerfunktion um gespeicherte Kalendernamen erweitert. Die Migration kann wiederholt ausgefuehrt werden; erfolgreiche Mailprotokolle werden nicht doppelt nachgetragen.
 3. Den Inhalt des Archivs im Stammverzeichnis des Vereinskalender-Projekts entpacken und vorhandene Dateien ueberschreiben.
 4. Aenderungen wie gewohnt pruefen und veroeffentlichen.
 
 ## Hinweise
-- Die Ereignisprotokollierung gilt ab Ausfuehrung der Datenbankmigration. Fruehere Ereignis-Aenderungen lassen sich aus dem aktuellen Datensatz nicht rekonstruieren.
-- Direktlinks oeffnen vorhandene Ereignisse im Bearbeitungsdialog. Bei geloeschten Ereignissen bleibt der Link zum Ereigniskalender.
-- Die Regressionstests fuer Protokollkontext, Direktlinks, Mailtypen und Tagesmarkierungen sind in `npm test` enthalten.
+- Die Ereignisprotokollierung gilt ab der urspruenglichen Migration. Fruehere Aenderungshistorien lassen sich nicht rekonstruieren.
+- Die Kalenderzuordnung alter, noch vorhandener Ereignisse wird ersatzweise aus dem aktuellen Ereignisdatensatz gelesen. Bei geloeschten Eintraegen steht die gespeicherte Snapshot-Zuordnung zur Verfuegung.
+- Die Regressionstests fuer Kontext, Direktlink, Mailtypen und Tagesmarkierung sind in `npm test` enthalten.
