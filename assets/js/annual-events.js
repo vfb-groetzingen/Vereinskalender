@@ -139,6 +139,7 @@ export async function renderAnnualEvents(app, store, setNotice) {
     app.innerHTML = '<section class="section"><h1>Ereignisse</h1><p class="notice notice-error">Dieser Bereich ist nur für angemeldete Bearbeiter und Administratoren verfügbar.</p></section>';
     return;
   }
+  const requestedEventId = new URLSearchParams(location.search).get('event');
   currentEvents = await store.getAnnualEvents();
   try { siteConfiguration = await store.getSiteConfiguration(); } catch { siteConfiguration = null; }
   try { eventDocuments = await store.getEventDocuments({ activeOnly: false }); } catch { eventDocuments = []; }
@@ -150,6 +151,14 @@ export async function renderAnnualEvents(app, store, setNotice) {
   }
   rerenderPage = () => renderAnnualEvents(app, store, setNotice);
   drawCalendar(app, store, setNotice);
+  if (requestedEventId) {
+    const url = new URL(location.href);
+    url.searchParams.delete('event');
+    history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    const requestedEvent = currentEvents.find((event) => String(event.id) === requestedEventId);
+    if (requestedEvent) openEventForm(app, store, setNotice, requestedEvent);
+    else setNotice('error', 'Dieses Ereignis ist nicht mehr im Ereigniskalender vorhanden.');
+  }
 }
 
 function drawAnnualRangeView(app, store, setNotice) {
