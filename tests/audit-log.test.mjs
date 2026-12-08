@@ -9,6 +9,7 @@ const annualEvents = readFileSync(new URL('../assets/js/annual-events.js', impor
 test('Kalenderereignisse werden bei Erstellung, Aenderung und Loeschung protokolliert', () => {
   assert.match(migration, /after insert or update or delete on public\.annual_email_events/);
   assert.match(migration, /'annual_event', v_id, v_before, v_after/);
+  assert.match(migration, /'resource_names', coalesce/);
   assert.match(migration, /v_action := 'created'/);
   assert.match(migration, /v_action := 'updated'/);
   assert.match(migration, /v_action := 'deleted'/);
@@ -34,11 +35,16 @@ test('Buchungs-Mailstatus protokolliert Versandtyp, Empfaenger und Termindaten',
 
 test('Ereigniszeilen zeigen Kalender, Datum und einen Direktlink zum Bearbeiten', () => {
   assert.match(app, /entry\.entity_type === 'annual_event' \? 'Ereigniskalender' : '—'/);
+  assert.match(app, /section === 'audit' \? S\.store\.getAnnualEvents\(\)/);
+  assert.match(app, /auditResourceIds\(before, after, annualEvent\)/);
+  assert.match(app, /savedResourceNames\.join\(', '\)/);
+  assert.match(app, /annualEventLinkId = entry\.entity_type === 'annual_event'/);
+  assert.match(app, /after\?\.id \|\| before\?\.id/);
   assert.match(app, /const formatAuditSnapshotDate = \(snapshot\) =>/);
   assert.match(app, /snapshot\.event_month/);
   assert.match(app, /snapshot\.event_day/);
-  assert.match(app, /`\/ereignisse\?event=\$\{encodeURIComponent\(entry\.entity_id\)\}`/);
-  assert.match(app, /Ereignis öffnen/);
+  assert.match(app, /`\/ereignisse\?event=\$\{encodeURIComponent\(annualEventLinkId\)\}`/);
+  assert.match(app, /Ereignis bearbeiten/);
   assert.match(annualEvents, /new URLSearchParams\(location\.search\)\.get\('event'\)/);
   assert.match(annualEvents, /openEventForm\(app, store, setNotice, requestedEvent\)/);
 });

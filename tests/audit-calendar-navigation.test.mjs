@@ -8,7 +8,7 @@ const protocol = readFileSync(new URL('../docs/TESTPROTOKOLL.md', import.meta.ur
 
 test('Änderungsprotokoll zeigt Kalender und Termin separat und filtert alte/neue Ressource', () => {
   assert.match(app, /<th>Kalender<\/th><th>Termin<\/th><th>Eintrag<\/th>/);
-  assert.match(app, /auditResourceIds\(before, after\)/);
+  assert.match(app, /auditResourceIds\(before, after, annualEvent\)/);
   assert.match(app, /data-resources="\$\{esc\(ids\.join\(','\)\)\}"/);
   assert.match(app, /calendarLabel/);
   assert.match(app, /beforeDateLabel.*afterDateLabel/s);
