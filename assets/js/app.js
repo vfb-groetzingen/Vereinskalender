@@ -1968,7 +1968,8 @@ async function renderAdmin() {
   let configSection = params.get('config') || 'general';
   const results = await Promise.allSettled([
     S.store.getAllResources(), S.store.listMembers(), S.store.getAuditLog(),
-    S.store.getSiteConfiguration(), S.store.getPublicSiteContent()
+    S.store.getSiteConfiguration(), S.store.getPublicSiteContent(),
+    section === 'audit' ? S.store.getAnnualEvents() : Promise.resolve([])
   ]);
   const failures = [];
   const resources = results[0].status === 'fulfilled' ? results[0].value || [] : (failures.push('Räume/Plätze: ' + friendlyError(results[0].reason)), []);
@@ -1976,6 +1977,8 @@ async function renderAdmin() {
   const users = memberResult?.users || (results[1].status === 'rejected' ? (failures.push('Benutzerverwaltung: ' + friendlyError(results[1].reason)), []) : []);
   const presenceAvailable = memberResult?.presence_available !== false;
   const audit = results[2].status === 'fulfilled' ? results[2].value || [] : (failures.push('Änderungsprotokoll: ' + friendlyError(results[2].reason)), []);
+  const annualEventsForAudit = results[5].status === 'fulfilled' ? results[5].value || [] : [];
+  const annualEventsById = new Map(annualEventsForAudit.map((event) => [String(event.id), event]));
   const config = results[3].status === 'fulfilled' ? results[3].value : null;
   const publicContent = results[4].status === 'fulfilled' ? results[4].value : null;
   S.publicContent = publicContent;
@@ -2077,12 +2080,15 @@ async function renderAdmin() {
     const before = entry.before_data || null;
     const after = entry.after_data || null;
     const snapshot = after || before || {};
-    const ids = auditResourceIds(before, after);
+    const auditEventId = String(entry.entity_id || after?.id || before?.id || '');
+    const annualEvent = entry.entity_type === 'annual_event' ? annualEventsById.get(auditEventId) || null : null;
+    const ids = auditResourceIds(before, after, annualEvent);
     const resourceNames = ids.map((id) => S.allResources.find((r) => r.id === id)?.name || id);
-    const calendarLabel = resourceNames.join(', ') || snapshot.resource_name || (entry.entity_type === 'annual_event' ? 'Ereigniskalender' : '—');
+    const savedResourceNames = [...new Set([before, after, annualEvent].flatMap((data) => Array.isArray(data?.resource_names) ? data.resource_names : []))];
+    const calendarLabel = resourceNames.join(', ') || savedResourceNames.join(', ') || snapshot.resource_name || (entry.entity_type === 'annual_event' ? 'Ereigniskalender' : '—');
     const isEmailDelivery = entry.entity_type === 'annual_event_email';
     const isBookingEmailDelivery = entry.entity_type === 'booking_email';
-    const label = isEmailDelivery ? (snapshot.event_title || 'Ereignis-Mail') : isBookingEmailDelivery ? (snapshot.title || 'Buchungs-E-Mail') : entry.entity_type === 'annual_event' ? (snapshot.title || 'Kalenderereignis') : entry.entity_type === 'booking' ? (snapshot.title || 'Termin') : entry.entity_type === 'site_configuration' ? 'Konfiguration' : entry.entity_type === 'public_site_content' ? 'Besucher-/Rechtstext' : entry.entity_type === 'event_documents' ? (snapshot.title || snapshot.file_name || 'Dokument') : entry.entity_type || 'Eintrag';
+    const label = isEmailDelivery ? (snapshot.event_title || 'Ereignis-Mail') : isBookingEmailDelivery ? (snapshot.title || 'Buchungs-E-Mail') : entry.entity_type === 'annual_event' ? (snapshot.title || annualEvent?.title || 'Kalenderereignis') : entry.entity_type === 'booking' ? (snapshot.title || 'Termin') : entry.entity_type === 'site_configuration' ? 'Konfiguration' : entry.entity_type === 'public_site_content' ? 'Besucher-/Rechtstext' : entry.entity_type === 'event_documents' ? (snapshot.title || snapshot.file_name || 'Dokument') : entry.entity_type || 'Eintrag';
     const actionLabel = auditActionLabel(entry.action);
     const statusLabel = ({ sending: 'Wird versendet', sent: 'Versendet', failed: 'Fehlgeschlagen', skipped: '\u00dcbersprungen' })[snapshot.status] || snapshot.status || '';
     const subLabel = isEmailDelivery
@@ -2092,8 +2098,8 @@ async function renderAdmin() {
         : '';
     const beforeDate = auditDateValue(before);
     const afterDate = auditDateValue(after);
-    const beforeDateLabel = formatAuditSnapshotDate(before);
-    const afterDateLabel = formatAuditSnapshotDate(after);
+    const beforeDateLabel = formatAuditSnapshotDate(before) || formatAuditSnapshotDate(annualEvent);
+    const afterDateLabel = formatAuditSnapshotDate(after) || formatAuditSnapshotDate(annualEvent);
     const dateLabel = beforeDateLabel && afterDateLabel && beforeDateLabel !== afterDateLabel
       ? `${beforeDateLabel} → ${afterDateLabel}`
       : afterDateLabel || beforeDateLabel || '—';
@@ -2111,11 +2117,14 @@ async function renderAdmin() {
     const jumpLink = jumpRoute
       ? `<a class="audit-calendar-jump" href="${esc(jumpHref)}" data-link="${esc(jumpRoute)}">Kalenderwoche öffnen</a>`
       : '';
-    const annualEventRoute = entry.entity_type === 'annual_event' && entry.entity_id
-      ? entry.action === 'deleted' ? '/ereignisse' : `/ereignisse?event=${encodeURIComponent(entry.entity_id)}`
+    const annualEventLinkId = entry.entity_type === 'annual_event'
+      ? String(entry.entity_id || after?.id || before?.id || annualEvent?.id || '')
+      : '';
+    const annualEventRoute = entry.entity_type === 'annual_event'
+      ? entry.action === 'deleted' || !annualEventLinkId ? '/ereignisse' : `/ereignisse?event=${encodeURIComponent(annualEventLinkId)}`
       : null;
     const annualEventLink = annualEventRoute
-      ? `<a class="audit-calendar-jump" href="${esc(`${BASE}${annualEventRoute}`)}" data-link="${esc(annualEventRoute)}">${entry.action === 'deleted' ? 'Ereigniskalender öffnen' : 'Ereignis öffnen'}</a>`
+      ? `<a class="audit-calendar-jump" href="${esc(`${BASE}${annualEventRoute}`)}" data-link="${esc(annualEventRoute)}">${entry.action === 'deleted' || !annualEventLinkId ? 'Ereigniskalender öffnen' : 'Ereignis bearbeiten'}</a>`
       : '';
     const detail = JSON.stringify({ vorher: entry.before_data, nachher: entry.after_data }, null, 2);
     return `<tr data-audit-row data-action="${esc(entry.action)}" data-entity="${esc(entry.entity_type)}" data-user="${esc(entry.actor_email || '')}" data-date="${esc(entry.occurred_at)}" data-resources="${esc(ids.join(','))}"><td>${esc(new Date(entry.occurred_at).toLocaleString('de-DE'))}</td><td>${esc(entry.actor_email || 'System')}</td><td>${esc(actionLabel)} · ${esc(auditEntityLabel(entry.entity_type))}</td><td>${esc(calendarLabel)}</td><td><span>${esc(dateLabel)}</span>${jumpLink}</td><td>${esc(label)}${annualEventLink ? `<br>${annualEventLink}` : ''}${subLabel ? `<br><span class="muted">${esc(subLabel)}</span>` : ''}</td><td><details><summary>Details</summary><pre class="audit-json">${esc(detail)}</pre></details></td></tr>`;
