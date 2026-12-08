@@ -15,7 +15,7 @@ test('Ereigniskalender markiert den heutigen Tag in Tag-, Wochen- und Monatsansi
   assert.match(annualEvents, /const isToday = keys\[i\] === todayKey;/);
   assert.match(annualEvents, /<div class="annual-day \$\{isToday \? 'is-today' : ''\}" data-date="\$\{keys\[i\]\}"/);
   assert.match(annualEvents, /const isToday = dateStr === todayKey;/);
-  assert.match(annualEvents, /class="annual-day \$\{isToday \? 'is-today' : ''\}" data-date="\$\{dateStr\}"/);
+  assert.match(annualEvents, /class="annual-day \$\{isToday \? 'is-today' : ''\}" data-month="\$\{monthCursor.getMonth\(\) \+ 1\}\" data-day="\$\{day\}\"/);
 });
 
 test('Hervorhebung des heutigen Tages besitzt sichtbare Styles', () => {
