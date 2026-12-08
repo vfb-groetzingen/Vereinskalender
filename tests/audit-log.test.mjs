@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const app = readFileSync(new URL('../assets/js/app.js', import.meta.url), 'utf8');
 const migration = readFileSync(new URL('../supabase/migration-audit-events-and-booking-mail-types.sql', import.meta.url), 'utf8');
+const annualEvents = readFileSync(new URL('../assets/js/annual-events.js', import.meta.url), 'utf8');
 
 test('Kalenderereignisse werden bei Erstellung, Aenderung und Loeschung protokolliert', () => {
   assert.match(migration, /after insert or update or delete on public\.annual_email_events/);
@@ -29,6 +30,17 @@ test('Buchungs-Mailstatus protokolliert Versandtyp, Empfaenger und Termindaten',
   assert.match(app, /booking_email: 'Buchungs-E-Mail'/);
   assert.match(app, /isBookingEmailDelivery/);
   assert.match(app, /Typ: \$\{auditMailKindLabel\(snapshot\.kind\)\}/);
+});
+
+test('Ereigniszeilen zeigen Kalender, Datum und einen Direktlink zum Bearbeiten', () => {
+  assert.match(app, /entry\.entity_type === 'annual_event' \? 'Ereigniskalender' : '—'/);
+  assert.match(app, /const formatAuditSnapshotDate = \(snapshot\) =>/);
+  assert.match(app, /snapshot\.event_month/);
+  assert.match(app, /snapshot\.event_day/);
+  assert.match(app, /`\/ereignisse\?event=\$\{encodeURIComponent\(entry\.entity_id\)\}`/);
+  assert.match(app, /Ereignis öffnen/);
+  assert.match(annualEvents, /new URLSearchParams\(location\.search\)\.get\('event'\)/);
+  assert.match(annualEvents, /openEventForm\(app, store, setNotice, requestedEvent\)/);
 });
 
 test('Bekannte Buchungs-Mailtypen werden lesbar angezeigt', () => {
