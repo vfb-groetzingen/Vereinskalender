@@ -47,6 +47,72 @@ class BookingNotificationMailerTests(unittest.TestCase):
         self.assertIn("Sommerfest", message.get_body(preferencelist=("plain",)).get_content())
         self.assertIn("Besprechungsraum", message.get_body(preferencelist=("plain",)).get_content())
 
+    def test_confirmation_includes_selected_document_attachment(self):
+        config = ("VfB", "vorstand@example.org", mailer.DEFAULT_TEMPLATES, "Gruß")
+        item = {"kind": "confirmation", "recipient": "person@example.org", "payload": {"title": "Termin"}}
+        message = mailer.build_message(item, config, [{"filename": "Info.pdf", "mime_type": "application/pdf", "content": b"PDF"}])
+        attachments = list(message.iter_attachments())
+        self.assertEqual(len(attachments), 1)
+        self.assertEqual(attachments[0].get_filename(), "Info.pdf")
+        self.assertEqual(attachments[0].get_content_type(), "application/pdf")
+        self.assertEqual(attachments[0].get_payload(decode=True), b"PDF")
+
+    def test_non_confirmation_kinds_never_include_attachments(self):
+        config = ("VfB", "vorstand@example.org", mailer.DEFAULT_TEMPLATES, "Gruß")
+        item = {"kind": "reminder", "recipient": "person@example.org", "payload": {"title": "Termin"}}
+        message = mailer.build_message(item, config, [{"filename": "Info.pdf", "mime_type": "application/pdf", "content": b"PDF"}])
+        self.assertEqual(list(message.iter_attachments()), [])
+
+    def test_rejects_too_many_confirmation_attachments(self):
+        config = ("VfB", "vorstand@example.org", mailer.DEFAULT_TEMPLATES, "Gruß")
+        item = {"kind": "confirmation", "recipient": "person@example.org", "payload": {"title": "Termin"}}
+        attachments = [{"filename": f"{index}.pdf", "mime_type": "application/pdf", "content": b"x"} for index in range(6)]
+        with self.assertRaisesRegex(RuntimeError, "5 Dokumente"):
+            mailer.build_message(item, config, attachments)
+
+    def test_non_confirmation_document_loader_does_not_query_archive(self):
+        calls = []
+        original_api = mailer.api
+        mailer.api = lambda *args, **kwargs: calls.append(args) or []
+        try:
+            self.assertEqual(mailer.load_confirmation_documents({
+                "kind": "reminder",
+                "payload": {"confirmation_document_ids": ["7a3a6729-1a44-4c62-9c2a-a9c94c6a1133"]},
+            }), [])
+        finally:
+            mailer.api = original_api
+        self.assertEqual(calls, [])
+
+    def test_confirmation_document_loader_checks_safe_storage_prefix(self):
+        item = {
+            "kind": "confirmation",
+            "payload": {"confirmation_document_ids": ["7a3a6729-1a44-4c62-9c2a-a9c94c6a1133"]},
+        }
+        original_api = mailer.api
+        mailer.api = lambda method, path, body=None, prefer=None: [{
+            "id": "7a3a6729-1a44-4c62-9c2a-a9c94c6a1133",
+            "file_name": "info.pdf",
+            "storage_path": "wrong-folder/info.pdf",
+            "mime_type": "application/pdf",
+            "file_size": 3,
+        }]
+        try:
+            with self.assertRaisesRegex(RuntimeError, "Dokumentenpfad"):
+                mailer.load_confirmation_documents(item)
+        finally:
+            mailer.api = original_api
+
+    def test_download_rejects_storage_path_outside_document_folder(self):
+        document = {
+            "id": "7a3a6729-1a44-4c62-9c2a-a9c94c6a1133",
+            "storage_path": "other-folder/info.pdf",
+            "file_name": "info.pdf",
+            "mime_type": "application/pdf",
+            "file_size": 3,
+        }
+        with self.assertRaisesRegex(RuntimeError, "Dokumentenpfad"):
+            mailer.download_booking_document(document)
+
     def test_rejects_newline_in_rendered_subject(self):
         templates = {**mailer.DEFAULT_TEMPLATES, "confirmation": {"subject": "{{title}}", "body": "Text"}}
         config = ("VfB", "vorstand@example.org", templates, "Gruß")
