@@ -188,6 +188,7 @@ export class DemoStore {
         resource_id: series.resource_id, resource_ids: [...series.resource_ids],
         category_id: series.category_id, title: series.title, notes: series.notes || null,
         contact_email: series.contact_email || null, reminder_days: Number(series.reminder_days || 0),
+        confirmation_document_ids: [...(series.confirmation_document_ids || [])],
         starts_at: combine(date, series.start_time).toISOString(),
         ends_at: combine(shiftDateString(date, Number(series.end_day_offset || 0)), series.end_time).toISOString()
       });
@@ -214,6 +215,7 @@ export class DemoStore {
       title: patch.title, resource_id: patch.resource_id, resource_ids: [...patch.resource_ids],
       category_id: patch.category_id, notes: patch.notes || null,
       contact_email: patch.contact_email || null, reminder_days: Number(patch.reminder_days || 0),
+      confirmation_document_ids: [...(patch.confirmation_document_ids || [])],
       start_time: patch.start_time, end_time: patch.end_time,
       end_day_offset: Number(patch.end_day_offset || 0)
     });
@@ -224,7 +226,8 @@ export class DemoStore {
       Object.assign(booking, {
         title: series.title, resource_id: series.resource_id, resource_ids: [...series.resource_ids],
         category_id: series.category_id, notes: series.notes, contact_email: series.contact_email,
-        reminder_days: series.reminder_days, starts_at: combine(date, series.start_time).toISOString(),
+        reminder_days: series.reminder_days, confirmation_document_ids: [...(series.confirmation_document_ids || [])],
+        starts_at: combine(date, series.start_time).toISOString(),
         ends_at: combine(shiftDateString(date, Number(series.end_day_offset || 0)), series.end_time).toISOString()
       });
     }
@@ -412,7 +415,7 @@ export class SupabaseStore {
     });
   }
   async getPublicSiteContent() {
-    const fields = 'home_title,home_intro,rooms_title,rooms_intro,plan_title,plan_intro,combined_plan_title,combined_plan_intro,calendar_help,impressum_text,datenschutz_text,help_markdown';
+    const fields = 'home_title,home_intro,rooms_title,rooms_intro,plan_title,plan_intro,calendar_help,impressum_text,datenschutz_text';
     const rows = await this._req(`/rest/v1/public_site_content?select=${fields}&singleton=eq.true&limit=1`, { token: this.key });
     return rows[0] || null;
   }
@@ -538,7 +541,8 @@ export class SupabaseStore {
         p_contact_email: rule.contact_email || null, p_reminder_days: Number(rule.reminder_days || 0),
         p_starts_on: rule.starts_on, p_start_time: rule.start_time, p_end_time: rule.end_time,
         p_end_day_offset: Number(rule.end_day_offset || 0),
-        p_frequency: rule.frequency, p_timezone: rule.timezone || 'Europe/Berlin'
+        p_frequency: rule.frequency, p_timezone: rule.timezone || 'Europe/Berlin',
+        p_confirmation_document_ids: rule.confirmation_document_ids || []
       }
     });
   }
@@ -550,7 +554,8 @@ export class SupabaseStore {
         p_end_day_offset: Number(rule.end_day_offset || 0),
         p_title: rule.title, p_resource_id: rule.resource_id, p_resource_ids: rule.resource_ids,
         p_category_id: rule.category_id, p_notes: rule.notes || null,
-        p_contact_email: rule.contact_email || null, p_reminder_days: Number(rule.reminder_days || 0)
+        p_contact_email: rule.contact_email || null, p_reminder_days: Number(rule.reminder_days || 0),
+        p_confirmation_document_ids: rule.confirmation_document_ids || []
       }
     });
   }

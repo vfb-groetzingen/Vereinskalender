@@ -1322,6 +1322,12 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
         <div class="field"><label for="bf-reminder-days">Erinnerung</label><select id="bf-reminder-days" class="input"><option value="0" ${Number(booking?.reminder_days || 0) === 0 ? 'selected' : ''}>Keine Erinnerung</option><option value="1" ${Number(booking?.reminder_days || 0) === 1 ? 'selected' : ''}>1 Tag vorher</option><option value="2" ${Number(booking?.reminder_days || 0) === 2 ? 'selected' : ''}>2 Tage vorher</option><option value="7" ${Number(booking?.reminder_days || 0) === 7 ? 'selected' : ''}>7 Tage vorher</option></select><p class="hint">Wird nur mit Kontakt-E-Mail eingereiht.</p></div>
       </div>
       <p class="hint" id="bf-no-booking-mail" hidden>Bei der Kategorie Veranstaltung werden keine Buchungs-E-Mails oder Erinnerungen verschickt.</p>
+      <fieldset class="field annual-document-picker" id="bf-documents-section" hidden>
+        <legend>Dokumente zur Buchungsbestätigung</legend>
+        <p class="hint">Diese Ablagedokumente werden nur an die automatische Buchungsbestätigung angehängt – nicht an Änderungen, Absagen oder Erinnerungen. Höchstens 5 Dokumente, zusammen maximal 5 MB.</p>
+        <div id="bf-confirmation-documents" class="annual-library-documents" aria-live="polite">Dokumentenablage wird geladen …</div>
+        <p class="hint" id="bf-documents-summary" aria-live="polite"></p>
+      </fieldset>
       <div class="field"><label for="bf-note">Notiz (nur für Mitglieder sichtbar)</label>
         <textarea id="bf-note" class="input" rows="3" maxlength="1000">${esc(booking?.notes || '')}</textarea></div>
       <p class="msg" id="bf-msg" role="alert"></p>
@@ -1341,7 +1347,56 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
   const noBookingMailHint = $('#bf-no-booking-mail', d);
   const contactEmailInput = $('#bf-contact-email', d);
   const reminderInput = $('#bf-reminder-days', d);
+  const documentsSection = $('#bf-documents-section', d);
+  const documentsList = $('#bf-confirmation-documents', d);
+  const documentsSummary = $('#bf-documents-summary', d);
+  const MAX_BOOKING_DOCUMENTS = 5;
+  const MAX_BOOKING_DOCUMENT_BYTES = 5 * 1024 * 1024;
+  let bookingDocuments = [];
+  let documentCatalogReady = S.store.mode !== 'supabase';
+  let documentCatalogFailed = false;
+  const selectedConfirmationDocuments = new Set(booking?.confirmation_document_ids || []);
   const isEventCategory = () => (S.categories.find((category) => category.id === categorySelect.value)?.name || '').trim().toLowerCase() === 'veranstaltung';
+  const selectedDocumentInputs = () => [...documentsList.querySelectorAll('[data-booking-document]:checked')];
+  const updateDocumentSummary = () => {
+    const selected = selectedDocumentInputs().map((input) => bookingDocuments.find((item) => item.id === input.dataset.bookingDocument)).filter(Boolean);
+    const total = selected.reduce((sum, item) => sum + Number(item.file_size || 0), 0);
+    documentsSummary.textContent = `${selected.length} von ${MAX_BOOKING_DOCUMENTS} Dokumenten · ${(total / 1024 / 1024).toFixed(2)} MB von 5 MB`;
+    documentsSummary.className = total > MAX_BOOKING_DOCUMENT_BYTES || selected.length > MAX_BOOKING_DOCUMENTS ? 'notice notice-error' : 'hint';
+    documentsList.querySelectorAll('[data-booking-document]').forEach((input) => {
+      const checkedCount = selectedDocumentInputs().length;
+      input.disabled = !input.checked && checkedCount >= MAX_BOOKING_DOCUMENTS;
+    });
+  };
+  const renderBookingDocuments = () => {
+    const available = bookingDocuments.filter((item) => item.active || selectedConfirmationDocuments.has(item.id));
+    if (!available.length) {
+      documentsList.textContent = 'Keine aktiven Ablagedokumente vorhanden.';
+      documentsSummary.textContent = '';
+      return;
+    }
+    documentsList.innerHTML = available.map((item) => `<label class="check annual-library-document"><input type="checkbox" data-booking-document="${esc(item.id)}" ${selectedConfirmationDocuments.has(item.id) ? 'checked' : ''}><span>${esc(item.title)} — ${esc(item.file_name)} (${(Number(item.file_size || 0) / 1024).toFixed(0)} KB)${item.active ? '' : ' · archiviert'}</span></label>`).join('');
+    documentsList.querySelectorAll('[data-booking-document]').forEach((input) => {
+      input.addEventListener('change', () => {
+        if (input.checked) selectedConfirmationDocuments.add(input.dataset.bookingDocument);
+        else selectedConfirmationDocuments.delete(input.dataset.bookingDocument);
+        const selected = selectedDocumentInputs().map((checkbox) => bookingDocuments.find((item) => item.id === checkbox.dataset.bookingDocument)).filter(Boolean);
+        const total = selected.reduce((sum, item) => sum + Number(item.file_size || 0), 0);
+        if (selected.length > MAX_BOOKING_DOCUMENTS || total > MAX_BOOKING_DOCUMENT_BYTES) {
+          input.checked = false;
+          selectedConfirmationDocuments.delete(input.dataset.bookingDocument);
+          msg(selected.length > MAX_BOOKING_DOCUMENTS ? 'Höchstens 5 Dokumente auswählen.' : 'Die ausgewählten Dokumente dürfen zusammen höchstens 5 MB groß sein.');
+        } else {
+          msg('');
+        }
+        updateDocumentSummary();
+      });
+    });
+    updateDocumentSummary();
+  };
+  const updateDocumentVisibility = () => {
+    documentsSection.hidden = isEventCategory() || !contactEmailInput.value.trim();
+  };
   const updateNotificationFields = () => {
     const eventCategory = isEventCategory();
     notificationFields.hidden = eventCategory;
@@ -1351,10 +1406,30 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
     if (eventCategory) {
       contactEmailInput.value = '';
       reminderInput.value = '0';
+      selectedConfirmationDocuments.clear();
+      documentsList.querySelectorAll('[data-booking-document]').forEach((input) => { input.checked = false; });
     }
+    updateDocumentVisibility();
+    updateDocumentSummary();
   };
+  contactEmailInput.addEventListener('input', updateDocumentVisibility);
   categorySelect.onchange = updateNotificationFields;
   updateNotificationFields();
+  if (S.store.mode === 'supabase') {
+    S.store.getEventDocuments({ activeOnly: false }).then((rows) => {
+      if (!d.isConnected) return;
+      bookingDocuments = Array.isArray(rows) ? rows : [];
+      documentCatalogReady = true;
+      renderBookingDocuments();
+    }).catch(() => {
+      if (!d.isConnected) return;
+      documentCatalogReady = true;
+      documentCatalogFailed = true;
+      documentsList.textContent = 'Die Dokumentenablage konnte nicht geladen werden.';
+    });
+  } else {
+    documentsList.textContent = 'Die Dokumentenauswahl ist im Demo-Modus nicht verfügbar.';
+  }
   if (!isEdit) {
     const startDateInput = $('#bf-date', d);
     const endDateInput = $('#bf-end-date', d);
@@ -1380,6 +1455,8 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
   form.onsubmit = async (e) => {
     e.preventDefault();
     msg('');
+    if (!documentCatalogReady) return msg('Die Dokumentenablage wird noch geladen. Bitte kurz warten.');
+    if (documentCatalogFailed && booking?.confirmation_document_ids?.length) return msg('Die gespeicherten Dokumente konnten nicht geladen werden. Bitte neu laden und erneut versuchen.');
     const title = $('#bf-title', d).value.trim();
     const resourceIds = [...d.querySelectorAll('[name="bf-res"]:checked')].map((input) => input.value);
     const resId = resourceIds[0];
@@ -1392,6 +1469,10 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
     const eventCategory = isEventCategory();
     const contactEmail = eventCategory ? null : ($('#bf-contact-email', d).value.trim() || null);
     const reminderDays = eventCategory ? 0 : Number($('#bf-reminder-days', d).value);
+    const confirmationDocumentIds = contactEmail ? selectedDocumentInputs().map((input) => input.dataset.bookingDocument) : [];
+    if (confirmationDocumentIds.length > MAX_BOOKING_DOCUMENTS) return msg('Höchstens 5 Dokumente auswählen.');
+    const confirmationDocumentBytes = selectedDocumentInputs().reduce((sum, input) => sum + Number(bookingDocuments.find((item) => item.id === input.dataset.bookingDocument)?.file_size || 0), 0);
+    if (confirmationDocumentBytes > MAX_BOOKING_DOCUMENT_BYTES) return msg('Die ausgewählten Dokumente dürfen zusammen höchstens 5 MB groß sein.');
     if (contactEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail) || contactEmail.length > 254)) return msg('Bitte eine gültige Kontakt-E-Mail-Adresse eingeben.');
     if (![0, 1, 2, 7].includes(reminderDays)) return msg('Bitte eine gültige Erinnerungsfrist auswählen.');
     if (reminderDays && !contactEmail) return msg('Für eine Erinnerung bitte eine Kontakt-E-Mail-Adresse eingeben.');
@@ -1419,6 +1500,7 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
       notes,
       contact_email: contactEmail,
       reminder_days: reminderDays,
+      confirmation_document_ids: confirmationDocumentIds,
       series_id: seriesId
     }));
     saveButton.disabled = true;
@@ -1429,7 +1511,8 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
         const occurrenceIndex = Number(booking.series_occurrence);
         await S.store.updateRecurringSeries(booking.series_id, occurrenceIndex, seriesScope, {
           starts_on: dateStr, start_time: s, end_time: en, end_day_offset: endDayOffset, title, resource_id: resId, resource_ids: resourceIds,
-          category_id: catId, notes, contact_email: contactEmail, reminder_days: reminderDays
+          category_id: catId, notes, contact_email: contactEmail, reminder_days: reminderDays,
+          confirmation_document_ids: confirmationDocumentIds
         });
         successMessage = seriesScope === 'all' ? 'Die gesamte Serie wurde angepasst.' : 'Die Serie wurde ab diesem Termin angepasst.';
       } else if (isEdit && booking.series_id && seriesScope === 'following') {
@@ -1439,7 +1522,7 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
           startTime: s,
           endTime: en,
           endDayOffset,
-          fields: { title, resource_id: resId, resource_ids: resourceIds, category_id: catId, notes, contact_email: contactEmail, reminder_days: reminderDays }
+          fields: { title, resource_id: resId, resource_ids: resourceIds, category_id: catId, notes, contact_email: contactEmail, reminder_days: reminderDays, confirmation_document_ids: confirmationDocumentIds }
         });
         if (!updates.length) { saveButton.disabled = false; return msg('Ab diesem Termin wurden keine weiteren Serien-Termine gefunden.'); }
         const results = await Promise.allSettled(updates.map((update) => S.store.updateBooking(update.id, update.patch)));
@@ -1447,13 +1530,15 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
         if (savedCount !== updates.length) throw new Error(`${savedCount} von ${updates.length} Terminen wurden gespeichert. Bitte die Seite neu laden und den Serienstand prüfen.`);
         successMessage = `${updates.length} Termine ab diesem Datum wurden angepasst.`;
       } else if (isEdit) {
-        await S.store.updateBooking(booking.id, { title, resource_id: resId, resource_ids: resourceIds, category_id: catId, starts_at: rows[0].starts_at, ends_at: rows[0].ends_at, notes, contact_email: contactEmail, reminder_days: reminderDays });
+        await S.store.updateBooking(booking.id, { title, resource_id: resId, resource_ids: resourceIds, category_id: catId, starts_at: rows[0].starts_at, ends_at: rows[0].ends_at, notes, contact_email: contactEmail, reminder_days: reminderDays, confirmation_document_ids: confirmationDocumentIds });
         successMessage = 'Termin wurde gespeichert.';
       } else if (continuous) {
         await S.store.createRecurringSeries({
           resource_id: resId, resource_ids: resourceIds, category_id: catId, title, notes,
-          contact_email: contactEmail, reminder_days: reminderDays, starts_on: dateStr,
-          start_time: s, end_time: en, end_day_offset: endDayOffset, frequency, timezone: 'Europe/Berlin'
+          contact_email: contactEmail, reminder_days: reminderDays,
+          confirmation_document_ids: confirmationDocumentIds,
+          starts_on: dateStr, start_time: s, end_time: en, end_day_offset: endDayOffset,
+          frequency, timezone: 'Europe/Berlin'
         });
         successMessage = `Fortlaufende ${{ weekly: 'wöchentliche', biweekly: 'zweiwöchentliche', monthly: 'monatliche', yearly: 'jährliche' }[frequency]} Serie wurde angelegt.`;
       } else {
