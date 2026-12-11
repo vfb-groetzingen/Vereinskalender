@@ -21,6 +21,10 @@ TZ = ZoneInfo("Europe/Berlin")
 FROM_EMAIL = "vfb-app@vfb-groetzingen.de"
 FROM_FALLBACK_NAME = "VfB Grötzingen"
 DEFAULT_SIGNATURE = "Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/"
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+MAX_BOOKING_ATTACHMENTS = 5
+DOCUMENT_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89ab][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+ALLOWED_DOCUMENT_MIME_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
 DEFAULT_TEMPLATES = {
     "confirmation": {
         "enabled": True,
@@ -82,6 +86,62 @@ def api(method, path, body=None, prefer=None):
     except (HTTPError, URLError) as exc:
         detail = exc.read(1500).decode("utf-8", "replace") if isinstance(exc, HTTPError) else str(exc)
         raise RuntimeError(f"Supabase API fehlgeschlagen: {detail}") from exc
+
+
+def download_booking_document(document):
+    document_id = str(document.get("id") or "")
+    path = document.get("storage_path")
+    if not DOCUMENT_ID_RE.fullmatch(document_id):
+        raise RuntimeError("Ungültige Dokumenten-ID in der Buchungsbestätigung.")
+    if not isinstance(path, str) or not path.startswith(f"{document_id}/") or ".." in path.split("/"):
+        raise RuntimeError("Ungültiger Dokumentenpfad in der Ablage.")
+    mime_type = str(document.get("mime_type") or "").lower()
+    if mime_type not in ALLOWED_DOCUMENT_MIME_TYPES:
+        raise RuntimeError("Nicht unterstützter Dokumententyp in der Ablage.")
+    filename = os.path.basename(str(document.get("file_name") or "Dokument"))
+    if not filename or len(filename) > 200 or any(char in filename for char in "\r\n\x00"):
+        raise RuntimeError("Ungültiger Dateiname in der Ablage.")
+    expected_size = int(document.get("file_size") or 0)
+    if expected_size <= 0 or expected_size > MAX_ATTACHMENT_BYTES:
+        raise RuntimeError("Ein Dokument überschreitet 5 MB oder hat eine ungültige Dateigröße.")
+    request = Request(
+        f"{SUPABASE_URL}/storage/v1/object/event-documents/{quote(path, safe='/')}",
+        headers=api_headers(),
+    )
+    try:
+        with urlopen(request, timeout=40) as response:
+            content = response.read(MAX_ATTACHMENT_BYTES + 1)
+    except (HTTPError, URLError) as exc:
+        raise RuntimeError("Ein ausgewähltes Dokument konnte nicht aus der Ablage geladen werden.") from exc
+    if not content or len(content) > MAX_ATTACHMENT_BYTES or len(content) != expected_size:
+        raise RuntimeError("Die geladene Dokumentengröße stimmt nicht mit der Ablage überein.")
+    return {"filename": filename, "mime_type": mime_type, "content": content}
+
+
+def load_confirmation_documents(item):
+    if item.get("kind") != "confirmation":
+        return []
+    ids = (item.get("payload") or {}).get("confirmation_document_ids") or []
+    if not isinstance(ids, list):
+        raise RuntimeError("Ungültige Dokumentenauswahl in der Buchungsbestätigung.")
+    if len(ids) > MAX_BOOKING_ATTACHMENTS or any(not isinstance(value, str) or not DOCUMENT_ID_RE.fullmatch(value) for value in ids):
+        raise RuntimeError("Ungültige Dokumentenauswahl in der Buchungsbestätigung.")
+    if len(ids) != len(set(ids)):
+        raise RuntimeError("Ein Dokument wurde mehrfach ausgewählt.")
+    if not ids:
+        return []
+    filter_ids = ",".join(ids)
+    documents = api("GET", f"event_documents?select=id,file_name,storage_path,mime_type,file_size&id=in.({filter_ids})") or []
+    if not isinstance(documents, list) or len(documents) != len(ids) or {str(row.get("id")) for row in documents} != set(ids):
+        raise RuntimeError("Mindestens ein ausgewähltes Dokument fehlt in der Ablage.")
+    expected_total = sum(int(document.get("file_size") or 0) for document in documents)
+    if expected_total > MAX_ATTACHMENT_BYTES:
+        raise RuntimeError("Die Gesamtgröße der Buchungsanhänge überschreitet 5 MB.")
+    loaded = [download_booking_document(document) for document in documents]
+    actual_total = sum(len(document["content"]) for document in loaded)
+    if actual_total > MAX_ATTACHMENT_BYTES:
+        raise RuntimeError("Die Gesamtgröße der Buchungsanhänge überschreitet 5 MB.")
+    return loaded
 
 
 class PlainText(HTMLParser):
@@ -200,7 +260,7 @@ def render_template(template, values):
     return re.sub(r"\{\{([a-z_]+)\}\}", lambda match: values.get(match.group(1), match.group(0)), template or "")
 
 
-def build_message(item, config):
+def build_message(item, config, attachments=None):
     kind = item.get("kind")
     if kind not in DEFAULT_TEMPLATES:
         raise RuntimeError("Unbekannter Nachrichtentyp in der Warteschlange.")
@@ -224,6 +284,24 @@ def build_message(item, config):
     message["Subject"] = subject
     message.set_content(body)
     message.add_alternative(f"<html><body><pre style=\"font-family:Arial,sans-serif;white-space:pre-wrap\">{html.escape(body)}</pre></body></html>", subtype="html")
+    if kind == "confirmation":
+        attachments = attachments or []
+        if len(attachments) > MAX_BOOKING_ATTACHMENTS:
+            raise RuntimeError("Höchstens 5 Dokumente dürfen angehängt werden.")
+        total_bytes = 0
+        for attachment in attachments:
+            mime_type = str(attachment.get("mime_type") or "").lower()
+            if mime_type not in ALLOWED_DOCUMENT_MIME_TYPES:
+                raise RuntimeError("Nicht unterstützter Dokumententyp im Anhang.")
+            filename = str(attachment.get("filename") or "")
+            content = attachment.get("content")
+            if not filename or any(char in filename for char in "\r\n\x00") or not isinstance(content, bytes):
+                raise RuntimeError("Ungültiger Buchungsanhang.")
+            total_bytes += len(content)
+            if total_bytes > MAX_ATTACHMENT_BYTES:
+                raise RuntimeError("Die Gesamtgröße der Buchungsanhänge überschreitet 5 MB.")
+            maintype, subtype = mime_type.split("/", 1)
+            message.add_attachment(content, maintype=maintype, subtype=subtype, filename=filename)
     return message
 
 
@@ -272,7 +350,10 @@ def process():
                 break
             for item in batch:
                 try:
-                    message = build_message(item, config)
+                    if item.get("kind") in DEFAULT_TEMPLATES and not template_enabled(config, item.get("kind")):
+                        raise DisabledTemplate("Die Buchungs-E-Mail-Vorlage ist deaktiviert; Nachricht nicht versendet.")
+                    attachments = load_confirmation_documents(item) if item.get("kind") == "confirmation" else []
+                    message = build_message(item, config, attachments)
                     refused = smtp.send_message(message)
                     recipient = item["recipient"]
                     if recipient in refused:
