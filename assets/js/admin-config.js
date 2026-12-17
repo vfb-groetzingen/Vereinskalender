@@ -1,21 +1,4 @@
-import { HELP_MARKDOWN } from './help-content.js';
-
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-
-let activeHelpEditorGuard = null;
-
-export function requestHelpEditorNavigation() {
-  const guard = activeHelpEditorGuard;
-  return guard && guard.isDirty() ? guard.request() : Promise.resolve(true);
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', (event) => {
-    if (!activeHelpEditorGuard?.isDirty()) return;
-    event.preventDefault();
-    event.returnValue = '';
-  });
-}
 
 export const DEFAULT_ADMIN_NAV = [
   { id: 'users', label: 'Benutzer und Einladungen', enabled: true, order: 1 },
@@ -30,8 +13,7 @@ export const DEFAULT_CONFIG_NAV = [
   { id: 'legal', label: 'Impressum und Datenschutz', enabled: true, order: 4 },
   { id: 'documents', label: 'Dokumentenablage', enabled: true, order: 5 },
   { id: 'navigation', label: 'Navigation', enabled: true, order: 6 },
-  { id: 'calendar', label: 'Kalender abonnieren', enabled: true, order: 7 },
-  { id: 'help', label: 'Hilfe bearbeiten', enabled: true, order: 8 }
+  { id: 'calendar', label: 'Kalender abonnieren', enabled: true, order: 7 }
 ];
 
 export function normaliseMenu(items, defaults) {
@@ -60,6 +42,11 @@ export const TEMPLATE_LABELS = {
   booking_reminder: 'Erinnerung vor dem Termin'
 };
 const SAMPLE_VALUES = { title: 'Sommerfest', date: '10.06.2027', time_range: '14:00–18:00 Uhr', resource_names: 'Hauptplatz', signature: 'Mit freundlichen Grüßen\nVfB Grötzingen' };
+const RICH_TEMPLATE_PREFIX = '<!--vfb-mail-template-html-v1-->';
+const RICH_COMMANDS = [
+  ['bold', 'Fett'], ['italic', 'Kursiv'], ['underline', 'Unterstrichen'],
+  ['insertUnorderedList', 'Aufzählung'], ['insertOrderedList', 'Nummerierung'], ['createLink', 'Link']
+];
 
 function textField(id, label, value, rows = 3) {
   return `<div class="field"><label for="${id}">${label}</label><textarea class="input" id="${id}" rows="${rows}">${esc(value)}</textarea></div>`;
@@ -67,18 +54,121 @@ function textField(id, label, value, rows = 3) {
 function previewTemplate(text) {
   return String(text || '').replace(/\{\{([a-z_]+)\}\}/g, (match, key) => SAMPLE_VALUES[key] ?? match);
 }
-export function signatureToPlain(source) {
+function plainTextToHtml(source) {
+  return String(source || '').trim().split(/\n{2,}/).filter(Boolean).map((paragraph) =>
+    `<p>${paragraph.split('\n').map(esc).join('<br>')}</p>`
+  ).join('');
+}
+function safeRichHtml(source) {
   const parsed = new DOMParser().parseFromString(`<div>${source || ''}</div>`, 'text/html');
+  const allowed = new Set(['P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'UL', 'OL', 'LI', 'A', 'BLOCKQUOTE', 'H2', 'H3']);
+  const blocked = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'SVG', 'MATH']);
+  const walk = (node) => {
+    const out = document.createDocumentFragment();
+    for (const child of [...node.childNodes]) {
+      if (child.nodeType === Node.TEXT_NODE) { out.append(document.createTextNode(child.textContent)); continue; }
+      if (child.nodeType !== Node.ELEMENT_NODE || blocked.has(child.tagName)) continue;
+      if (!allowed.has(child.tagName)) { out.append(...walk(child).childNodes); continue; }
+      const el = document.createElement(child.tagName.toLowerCase());
+      if (child.tagName === 'A') {
+        const href = (child.getAttribute('href') || '').trim();
+        if (/^(https?:\/\/|mailto:)[^\s]+$/i.test(href)) {
+          el.setAttribute('href', href);
+          el.setAttribute('rel', 'noopener noreferrer');
+        }
+      }
+      if (child.tagName !== 'BR') el.append(...walk(child).childNodes);
+      out.append(el);
+    }
+    return out;
+  };
+  const holder = document.createElement('div');
+  holder.append(...walk(parsed.body.firstElementChild).childNodes);
+  return holder.innerHTML;
+}
+function storedBodyToEditorHtml(source) {
+  const value = String(source || '');
+  if (value.startsWith(RICH_TEMPLATE_PREFIX)) return safeRichHtml(value.slice(RICH_TEMPLATE_PREFIX.length));
+  if (/<\/?(?:p|br|strong|b|em|i|u|ul|ol|li|a|blockquote|h[23])(?:\s|>)/i.test(value)) return safeRichHtml(value);
+  return plainTextToHtml(value);
+}
+function signatureToEditorHtml(source) {
+  const value = String(source || '');
+  return /<\/?(?:p|br|strong|b|em|i|u|ul|ol|li|a|blockquote|h[23])(?:\s|>)/i.test(value)
+    ? safeRichHtml(value)
+    : plainTextToHtml(value);
+}
+function richToolbar(editorId, label = 'Text formatieren') {
+  return `<div class="annual-editor-toolbar mail-template-toolbar" role="toolbar" aria-label="${esc(label)}" data-rich-toolbar="${esc(editorId)}">${RICH_COMMANDS.map(([command, text]) =>
+    `<button type="button" class="btn btn-small" data-rich-command="${command}" aria-label="${text}" title="${text}">${text}</button>`
+  ).join('')}</div>`;
+}
+function previewRichTemplate(source) {
+  const template = safeRichHtml(source).replace(/<p>\s*\{\{signature\}\}\s*<\/p>/gi, '{{signature}}');
+  const substituted = template.replace(/\{\{([a-z_]+)\}\}/g, (match, key) => {
+    if (key === 'signature') return '<p>Mit freundlichen Grüßen<br>VfB Grötzingen</p>';
+    const value = SAMPLE_VALUES[key];
+    return value == null ? match : esc(value).replace(/\n/g, '<br>');
+  });
+  return safeRichHtml(substituted);
+}
+function signatureToSafeHtml(source) {
+  return safeRichHtml(source);
+}
+export function signatureToPlain(source) {
+  const parsed = new DOMParser().parseFromString(`<div>${safeRichHtml(source)}</div>`, 'text/html');
   const root = parsed.body.firstElementChild;
-  root.querySelectorAll('script,style,iframe,object').forEach((node) => node.remove());
   root.querySelectorAll('br').forEach((node) => node.replaceWith(document.createTextNode('\n')));
   root.querySelectorAll('p,div,li,h1,h2,h3,blockquote').forEach((node) => node.append(document.createTextNode('\n\n')));
   return (root.textContent || '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
-function signatureToSafeHtml(source) {
-  return String(source || '').trim().split(/\n{2,}/).filter(Boolean).map((paragraph) =>
-    `<p>${paragraph.split('\n').map(esc).join('<br>')}</p>`
-  ).join('');
+function bindRichEditor(target, editor) {
+  const toolbar = [...target.querySelectorAll('[data-rich-toolbar]')].find((item) => item.dataset.richToolbar === editor.id);
+  if (!toolbar) return;
+  let savedRange = null;
+  const rememberSelection = () => {
+    const selection = window.getSelection();
+    if (selection?.rangeCount && editor.contains(selection.anchorNode) && editor.contains(selection.focusNode)) {
+      savedRange = selection.getRangeAt(0).cloneRange();
+    }
+  };
+  const restoreSelection = () => {
+    editor.focus();
+    if (!savedRange) return;
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(savedRange);
+  };
+  editor.addEventListener('keyup', rememberSelection);
+  editor.addEventListener('mouseup', rememberSelection);
+  editor.addEventListener('input', rememberSelection);
+  editor.addEventListener('paste', (event) => {
+    event.preventDefault();
+    const pastedHtml = event.clipboardData?.getData('text/html');
+    const pastedText = event.clipboardData?.getData('text/plain') || '';
+    const clean = pastedHtml ? safeRichHtml(pastedHtml) : esc(pastedText).replace(/\r?\n/g, '<br>');
+    restoreSelection();
+    document.execCommand('insertHTML', false, clean);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  toolbar.addEventListener('mousedown', (event) => {
+    if (event.target.closest('button')) event.preventDefault();
+  });
+  toolbar.querySelectorAll('[data-rich-command]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const command = button.dataset.richCommand;
+      if (command === 'createLink') {
+        const url = window.prompt('Adresse des Links (https:// oder mailto:):', 'https://');
+        if (!url || !/^(https?:\/\/|mailto:)[^\s]+$/i.test(url.trim())) return;
+        restoreSelection();
+        document.execCommand(command, false, url.trim());
+      } else {
+        restoreSelection();
+        document.execCommand(command, false, null);
+      }
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  });
 }
 function mailProfileRows(profiles) {
   const rows = (Array.isArray(profiles) && profiles.length ? profiles : [{ id: 'default', label: 'VfB Grötzingen', display_name: 'VfB Grötzingen', reply_to: 'vfb-app@vfb-groetzingen.de' }]);
@@ -104,7 +194,6 @@ function navSettingsRows(items, defaults, group) {
 }
 
 export async function mountConfiguration(target, { subpage, config, publicContent, documents, events, store, setNotice, refresh }) {
-  if (subpage !== 'help') activeHelpEditorGuard = null;
   const safeConfig = config || {};
   const templates = { ...DEFAULT_TEMPLATES, ...(safeConfig.mail_templates || {}) };
   const profiles = Array.isArray(safeConfig.mail_profiles) ? safeConfig.mail_profiles : [];
@@ -122,11 +211,14 @@ export async function mountConfiguration(target, { subpage, config, publicConten
     let persistedTemplates = { ...templates };
     const sections = Object.entries(TEMPLATE_LABELS).map(([key, label]) => {
       const item = persistedTemplates[key] || {};
+      const bodyId = `tpl-${key}-body`;
       return `<details class="template-editor" open><summary>${label}</summary>
         <div class="field"><label for="tpl-${key}-subject">Betreff</label><input class="input" id="tpl-${key}-subject" data-template="${key}" data-template-part="subject" maxlength="200" value="${esc(item.subject || '')}"></div>
-        ${textField(`tpl-${key}-body`, 'Nachrichtentext', item.body || '', 6).replace('<textarea', `<textarea data-template="${key}" data-template-part="body"`)}
+        <div class="field"><label id="${bodyId}-label" for="${bodyId}">Nachrichtentext</label>${richToolbar(bodyId, 'Nachricht formatieren')}
+          <div class="input annual-editor mail-template-editor" id="${bodyId}" data-template="${key}" data-template-part="body" data-rich-editor contenteditable="true" role="textbox" aria-labelledby="${bodyId}-label" aria-multiline="true" spellcheck="true">${storedBodyToEditorHtml(item.body || '')}</div>
+        </div>
         <label class="check template-enabled"><input type="checkbox" data-template-enabled="${key}" ${item.enabled === false ? '' : 'checked'}> Automatischen Versand dieser Buchungsnachricht aktivieren</label>
-        <div class="template-preview"><strong>Vorschau</strong><p>Betreff: <span data-preview-subject="${key}">${esc(previewTemplate(item.subject))}</span></p><pre data-preview="${key}">${esc(previewTemplate(item.body))}</pre></div>
+        <div class="template-preview"><strong>Vorschau</strong><p>Betreff: <span data-preview-subject="${key}">${esc(previewTemplate(item.subject))}</span></p><div class="template-preview-body" data-preview="${key}">${previewRichTemplate(storedBodyToEditorHtml(item.body || ''))}</div></div>
         <div class="template-save-row"><button class="btn btn-primary" type="button" data-save-template="${key}">Vorlage speichern</button><p class="msg" data-template-msg="${key}" role="status" aria-live="polite"></p></div>
       </details>`;
     }).join('');
@@ -140,17 +232,20 @@ export async function mountConfiguration(target, { subpage, config, publicConten
           <div class="mail-save-row"><button class="btn btn-primary" id="mail-profile-save" type="button">Antwortprofile speichern</button><p class="msg" id="mail-profile-msg" role="status" aria-live="polite"></p></div>
         </section>
         <section class="mail-config-section" aria-labelledby="mail-templates-heading">
-          <h3 id="mail-templates-heading">Buchungs-E-Mail-Vorlagen</h3><p class="hint">Platzhalter: {{title}}, {{date}}, {{time_range}}, {{resource_names}}, {{signature}}. Jede Vorlage wird einzeln gespeichert. Die Checkbox steuert den automatischen Versand; die Vorlagen können zusätzlich beim Erstellen von Ereignis-E-Mails als Textvorlage eingesetzt werden.</p>
+          <h3 id="mail-templates-heading">Buchungs-E-Mail-Vorlagen</h3><p class="hint">Platzhalter: {{title}}, {{date}}, {{time_range}}, {{resource_names}}, {{signature}}. Jede Vorlage wird einzeln gespeichert. Die Checkbox steuert den automatischen Versand; die Vorlagen können zusätzlich beim Erstellen von Ereignis-E-Mails eingesetzt werden. Fett, kursiv, unterstrichen, Listen und sichere Links werden im Versand übernommen.</p>
           ${sections}
         </section>
         <section class="mail-config-section" aria-labelledby="mail-signature-heading">
           <h3 id="mail-signature-heading">Signatur</h3>
-          ${textField('event-signature', 'Standardsignatur für neue Ereignisse', signatureToPlain(safeConfig.event_signature_html || 'Mit freundlichen Gr\u00fc\u00dfen\nVfB Gr\u00f6tzingen\n\nInternet: http://www.vfb-groetzingen.de/'), 4)}
-          <p class="hint">Die Signatur wird als Klartext bearbeitet und beim Speichern sicher in HTML umgewandelt.</p>
+          <div class="field"><label id="event-signature-label" for="event-signature">Standardsignatur für neue Ereignisse</label>${richToolbar('event-signature', 'Signatur formatieren')}
+            <div class="input annual-editor mail-template-editor" id="event-signature" data-rich-editor contenteditable="true" role="textbox" aria-labelledby="event-signature-label" aria-multiline="true" spellcheck="true">${signatureToEditorHtml(safeConfig.event_signature_html || 'Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/')}</div>
+          </div>
+          <p class="hint">Diese Standardsignatur wird bei neuen Ereignissen und Erinnerungen eingefügt und steht auch im Mail-Composer sowie über {{signature}} in Buchungsvorlagen zur Verfügung.</p>
           <div class="mail-save-row"><button class="btn btn-primary" id="mail-signature-save" type="button">Signatur speichern</button><p class="msg" id="mail-signature-msg" role="status" aria-live="polite"></p></div>
         </section>
       </div></section>`;
 
+    target.querySelectorAll('[data-rich-editor]').forEach((editor) => bindRichEditor(target, editor));
     const profileList = target.querySelector('#mail-profile-list');
     const updateProfilePreview = (row) => {
       const display = row.querySelector('[data-profile-display]')?.value.trim() || 'VfB Gr\u00f6tzingen';
@@ -192,13 +287,14 @@ export async function mountConfiguration(target, { subpage, config, publicConten
     };
     const updateTemplatePreview = (key) => {
       const subject = target.querySelector(`[data-template="${key}"][data-template-part="subject"]`)?.value || '';
-      const body = target.querySelector(`[data-template="${key}"][data-template-part="body"]`)?.value || '';
+      const editor = target.querySelector(`[data-template="${key}"][data-template-part="body"]`);
       const subjectPreview = target.querySelector(`[data-preview-subject="${key}"]`);
       const bodyPreview = target.querySelector(`[data-preview="${key}"]`);
       if (subjectPreview) subjectPreview.textContent = previewTemplate(subject);
-      if (bodyPreview) bodyPreview.textContent = previewTemplate(body);
+      if (bodyPreview && editor) bodyPreview.innerHTML = previewRichTemplate(editor.innerHTML);
     };
-    target.querySelectorAll('[data-template]').forEach((field) => field.addEventListener('input', () => updateTemplatePreview(field.dataset.template)));
+    target.querySelectorAll('[data-template-part="subject"]').forEach((field) => field.addEventListener('input', () => updateTemplatePreview(field.dataset.template)));
+    target.querySelectorAll('[data-rich-editor][data-template]').forEach((field) => field.addEventListener('input', () => updateTemplatePreview(field.dataset.template)));
     profileList.querySelectorAll('[data-profile-row]').forEach((row) => {
       updateProfilePreview(row);
       row.querySelectorAll('input').forEach((input) => input.addEventListener('input', () => updateProfilePreview(row)));
@@ -225,7 +321,7 @@ export async function mountConfiguration(target, { subpage, config, publicConten
         const message = target.querySelector(`[data-template-msg="${key}"]`);
         const template = {
           subject: target.querySelector(`[data-template="${key}"][data-template-part="subject"]`).value.trim(),
-          body: target.querySelector(`[data-template="${key}"][data-template-part="body"]`).value.trim(),
+          body: `${RICH_TEMPLATE_PREFIX}${safeRichHtml(target.querySelector(`[data-template="${key}"][data-template-part="body"]`).innerHTML)}`,
           enabled: target.querySelector(`[data-template-enabled="${key}"]`).checked
         };
         return runSave(button, message, async () => {
@@ -237,7 +333,7 @@ export async function mountConfiguration(target, { subpage, config, publicConten
     target.querySelector('#mail-signature-save').onclick = () => {
       const button = target.querySelector('#mail-signature-save');
       const message = target.querySelector('#mail-signature-msg');
-      const signature = signatureToSafeHtml(target.querySelector('#event-signature').value);
+      const signature = signatureToSafeHtml(target.querySelector('#event-signature').innerHTML);
       return runSave(button, message, () => store.saveSiteConfiguration({ event_signature_html: signature }), 'Signatur gespeichert.');
     };
     return;
@@ -245,18 +341,12 @@ export async function mountConfiguration(target, { subpage, config, publicConten
 
   if (subpage === 'texts' || subpage === 'calendar') {
     const fields = subpage === 'texts' ? `
-      <h3>Startseite</h3>
-      ${textField('home-title', 'Überschrift', content.home_title || 'Räume und Plätze auf einen Blick', 2)}
-      ${textField('home-intro', 'Einführung', content.home_intro || '', 3)}
-      <h3>Raumübersicht</h3>
-      ${textField('rooms-title', 'Überschrift „Räume und Plätze“', content.rooms_title || 'Raumkalender', 2)}
-      ${textField('rooms-intro', 'Beschreibung', content.rooms_intro || '', 3)}
-      <h3>Belegungsplan</h3>
-      ${textField('plan-title', 'Überschrift', content.plan_title || 'Belegungsplan', 2)}
-      ${textField('plan-intro', 'Beschreibung', content.plan_intro || '', 3)}
-      <h3>Gesamtbelegungsplan</h3>
-      ${textField('combined-plan-title', 'Überschrift', content.combined_plan_title || 'Gesamtbelegungsplan', 2)}
-      ${textField('combined-plan-intro', 'Einführung', content.combined_plan_intro || 'Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.', 3)}` : `
+      ${textField('home-title', 'Startseite: Überschrift', content.home_title || 'Räume und Plätze auf einen Blick', 2)}
+      ${textField('home-intro', 'Startseite: Einführung', content.home_intro || '', 3)}
+      ${textField('rooms-title', 'Übersicht: Überschrift „Räume und Plätze“', content.rooms_title || 'Raumkalender', 2)}
+      ${textField('rooms-intro', 'Übersicht: Beschreibung', content.rooms_intro || '', 3)}
+      ${textField('plan-title', 'Belegungsplan: Überschrift', content.plan_title || 'Belegungsplan', 2)}
+      ${textField('plan-intro', 'Belegungsplan: Beschreibung', content.plan_intro || '', 3)}` : `
       ${textField('calendar-help', 'Anleitung zum Kalender-Abo', content.calendar_help || '', 6)}
       <p class="hint">Die schreibgeschützten iCalendar-Links werden auf der öffentlichen Seite „Kalender abonnieren“ erzeugt.</p>`;
     target.innerHTML = `<section class="section admin-section"><h2>${subpage === 'texts' ? 'Besucherseiten' : 'Kalender abonnieren'}</h2>
@@ -265,244 +355,13 @@ export async function mountConfiguration(target, { subpage, config, publicConten
       event.preventDefault();
       const get = (id) => target.querySelector(`#${id}`)?.value || '';
       const patch = subpage === 'texts' ? {
-        home_title: get('home-title'), home_intro: get('home-intro'), rooms_title: get('rooms-title'), rooms_intro: get('rooms-intro'), plan_title: get('plan-title'), plan_intro: get('plan-intro'), combined_plan_title: get('combined-plan-title'), combined_plan_intro: get('combined-plan-intro')
+        home_title: get('home-title'), home_intro: get('home-intro'), rooms_title: get('rooms-title'), rooms_intro: get('rooms-intro'), plan_title: get('plan-title'), plan_intro: get('plan-intro')
       } : { calendar_help: get('calendar-help') };
       try {
         await store.savePublicSiteContent(patch);
         setNotice('ok', 'Besuchertexte wurden gespeichert.');
         await refresh();
       } catch (error) { target.querySelector('#public-content-msg').textContent = error.message || 'Texte konnten nicht gespeichert werden.'; }
-    };
-    return;
-  }
-
-  if (subpage === 'help') {
-    const helpText = typeof content.help_markdown === 'string' && content.help_markdown.trim() ? content.help_markdown : HELP_MARKDOWN;
-    target.innerHTML = `<section class="section admin-section"><h2>Hilfe bearbeiten</h2>
-      <p>Der Inhalt wird auf der öffentlichen Seite „Hilfe“ angezeigt. Nutze die Formatierungsleiste für Überschriften, Listen, Links, Tabellen und Bilder.</p>
-      <p class="hint">HTML wird nicht ausgeführt. Bilder müssen unter <code>assets/help/media/</code> liegen. Ein leerer Inhalt stellt das mitgelieferte Standard-Handbuch wieder her.</p>
-      <form id="help-form" class="form">
-        <div class="field"><label for="help-markdown">Handbuchinhalt</label>
-          <div class="page-actions help-format-toolbar" role="toolbar" aria-label="Handbuch formatieren">
-            <button type="button" class="btn btn-small" data-help-format="undo" data-help-undo title="Letzte Änderung rückgängig machen (Strg+Z / Cmd+Z)" disabled>Rückgängig</button>
-            <button type="button" class="btn btn-small" data-help-format="bold" title="Fett formatieren"><strong>Fett</strong></button>
-            <button type="button" class="btn btn-small" data-help-format="italic" title="Kursiv formatieren"><em>Kursiv</em></button>
-            <button type="button" class="btn btn-small" data-help-format="underline" title="Unterstreichen"><u>Unterstrichen</u></button>
-            <button type="button" class="btn btn-small" data-help-format="heading" title="Überschrift einfügen">Überschrift</button>
-            <button type="button" class="btn btn-small" data-help-format="bullet" title="Aufzählung einfügen">Aufzählung</button>
-            <button type="button" class="btn btn-small" data-help-format="number" title="Nummerierung einfügen">Nummerierung</button>
-            <button type="button" class="btn btn-small" data-help-action="link" title="Link erstellen">Link</button>
-            <button type="button" class="btn btn-small" data-help-action="table" title="Tabelle einfügen">Tabelle einfügen</button>
-            <button type="button" class="btn btn-small" data-help-action="image" title="Bildverweis einfügen">Bild einbetten</button>
-          </div>
-          <textarea class="input" id="help-markdown" rows="28" aria-describedby="help-editor-hint">${esc(helpText)}</textarea>
-          <p class="hint" id="help-editor-hint">Formatierung wirkt auf markierten Text; ohne Markierung wird ein bearbeitbarer Platzhalter eingefügt. Bilder müssen bereits im genannten Medienordner liegen.</p>
-        </div>
-        <button class="btn btn-primary" type="submit">Handbuch speichern</button><p class="msg" id="help-msg" role="alert"></p></form></section>`;
-    const editor = target.querySelector('#help-markdown');
-    const message = target.querySelector('#help-msg');
-    const undoButton = target.querySelector('[data-help-undo]');
-    const undoStack = [];
-    let lastKnownValue = editor.value;
-    let lastSelectionStart = editor.selectionStart;
-    let lastSelectionEnd = editor.selectionEnd;
-    let programmaticEdit = false;
-    const updateUndoButton = () => { undoButton.disabled = undoStack.length === 0; };
-    const rememberUndo = (value, start, end) => {
-      undoStack.push({ value, start, end });
-      if (undoStack.length > 100) undoStack.shift();
-      updateUndoButton();
-    };
-    const captureSelection = () => {
-      lastSelectionStart = editor.selectionStart;
-      lastSelectionEnd = editor.selectionEnd;
-    };
-    const undoEdit = () => {
-      if (!undoStack.length) return;
-      const previous = undoStack.pop();
-      editor.value = previous.value;
-      editor.focus();
-      const start = Math.min(previous.start, editor.value.length);
-      const end = Math.min(previous.end, editor.value.length);
-      editor.setSelectionRange(start, end);
-      lastKnownValue = editor.value;
-      lastSelectionStart = start;
-      lastSelectionEnd = end;
-      updateUndoButton();
-    };
-    editor.addEventListener('input', () => {
-      if (programmaticEdit) {
-        lastKnownValue = editor.value;
-        captureSelection();
-        return;
-      }
-      if (editor.value !== lastKnownValue) rememberUndo(lastKnownValue, lastSelectionStart, lastSelectionEnd);
-      lastKnownValue = editor.value;
-      captureSelection();
-    });
-    editor.addEventListener('click', captureSelection);
-    editor.addEventListener('keyup', captureSelection);
-    editor.addEventListener('select', captureSelection);
-    editor.addEventListener('keydown', (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
-        event.preventDefault();
-        undoEdit();
-        return;
-      }
-      captureSelection();
-    });
-    undoButton.addEventListener('mousedown', (event) => event.preventDefault());
-    let savedValue = editor.value;
-    const unsavedDialog = document.createElement('dialog');
-    unsavedDialog.className = 'section';
-    unsavedDialog.style.maxWidth = 'min(36rem, calc(100vw - 2rem))';
-    unsavedDialog.style.border = '1px solid #d5dde7';
-    unsavedDialog.style.borderRadius = '12px';
-    unsavedDialog.setAttribute('aria-labelledby', 'help-unsaved-title');
-    unsavedDialog.setAttribute('aria-describedby', 'help-unsaved-description');
-    unsavedDialog.innerHTML = `<h2 id="help-unsaved-title">Ungespeicherte Änderungen</h2>
-      <p id="help-unsaved-description">Möchtest du die Änderungen speichern, verwerfen oder weiter bearbeiten?</p>
-      <p class="msg" data-help-unsaved-error role="alert"></p>
-      <div class="page-actions">
-        <button type="button" class="btn btn-primary" data-help-unsaved-save>Speichern und weiter</button>
-        <button type="button" class="btn btn-danger" data-help-unsaved-discard>Verwerfen</button>
-        <button type="button" class="btn" data-help-unsaved-stay>Weiter bearbeiten</button>
-      </div>`;
-    target.append(unsavedDialog);
-
-    const persistHelp = async () => {
-      try {
-        await store.savePublicSiteContent({ help_markdown: editor.value });
-        savedValue = editor.value;
-        message.textContent = '';
-        setNotice('ok', 'Das Handbuch wurde gespeichert.');
-        return true;
-      } catch (error) {
-        message.textContent = error.message || 'Das Handbuch konnte nicht gespeichert werden.';
-        return false;
-      }
-    };
-    let pendingNavigation = null;
-    const requestLeave = () => {
-      if (editor.value === savedValue) return Promise.resolve(true);
-      if (pendingNavigation) return pendingNavigation;
-      if (typeof unsavedDialog.showModal !== 'function') {
-        const discard = window.confirm('Das Handbuch enthält ungespeicherte Änderungen. Änderungen verwerfen und fortfahren?');
-        if (discard) savedValue = editor.value;
-        return Promise.resolve(discard);
-      }
-      pendingNavigation = new Promise((resolve) => {
-        let completed = false;
-        const finish = (allowed) => {
-          if (completed) return;
-          completed = true;
-          if (unsavedDialog.open) unsavedDialog.close();
-          pendingNavigation = null;
-          resolve(allowed);
-        };
-        const saveButton = unsavedDialog.querySelector('[data-help-unsaved-save]');
-        const discardButton = unsavedDialog.querySelector('[data-help-unsaved-discard]');
-        const stayButton = unsavedDialog.querySelector('[data-help-unsaved-stay]');
-        const error = unsavedDialog.querySelector('[data-help-unsaved-error]');
-        error.textContent = '';
-        unsavedDialog.showModal();
-        saveButton.onclick = async () => {
-          saveButton.disabled = true;
-          if (await persistHelp()) finish(true);
-          else error.textContent = message.textContent || 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
-          saveButton.disabled = false;
-        };
-        discardButton.onclick = () => { savedValue = editor.value; finish(true); };
-        stayButton.onclick = () => finish(false);
-        unsavedDialog.oncancel = (event) => { event.preventDefault(); finish(false); };
-      });
-      return pendingNavigation;
-    };
-    activeHelpEditorGuard = { isDirty: () => editor.value !== savedValue, request: requestLeave };
-    const replaceSelection = (replacement, start = editor.selectionStart, end = editor.selectionEnd, selected = [0, replacement.length]) => {
-      const previousValue = editor.value;
-      if (previousValue.slice(start, end) !== replacement) rememberUndo(previousValue, start, end);
-      programmaticEdit = true;
-      try { editor.setRangeText(replacement, start, end, 'preserve'); }
-      finally { programmaticEdit = false; }
-      editor.focus();
-      editor.setSelectionRange(start + selected[0], start + selected[1]);
-      lastKnownValue = editor.value;
-      captureSelection();
-    };
-    const wrapSelection = (before, after, placeholder = 'Text') => {
-      const start = editor.selectionStart;
-      const end = editor.selectionEnd;
-      const chosen = editor.value.slice(start, end) || placeholder;
-      replaceSelection(`${before}${chosen}${after}`, start, end, [before.length, before.length + chosen.length]);
-    };
-    const transformLines = (kind) => {
-      const value = editor.value;
-      const start = editor.selectionStart;
-      const end = editor.selectionEnd;
-      const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-      const foundEnd = value.indexOf('\n', end);
-      const lineEnd = foundEnd < 0 ? value.length : foundEnd;
-      const lines = value.slice(lineStart, lineEnd).split('\n');
-      const clean = (line) => line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/, '');
-      const replacement = kind === 'heading'
-        ? lines.map((line) => `## ${clean(line)}`).join('\n')
-        : kind === 'bullet'
-          ? lines.map((line) => line.trim() ? `- ${clean(line)}` : '').join('\n')
-          : (() => { let n = 0; return lines.map((line) => line.trim() ? `${++n}. ${clean(line)}` : '').join('\n'); })();
-      replaceSelection(replacement, lineStart, lineEnd, [0, replacement.length]);
-    };
-
-    target.querySelectorAll('.help-format-toolbar button').forEach((button) => {
-      button.addEventListener('mousedown', (event) => event.preventDefault());
-      button.onclick = () => {
-        const format = button.dataset.helpFormat;
-        if (format === 'undo') undoEdit();
-        else if (format === 'bold') wrapSelection('**', '**');
-        else if (format === 'italic') wrapSelection('*', '*');
-        else if (format === 'underline') wrapSelection('++', '++');
-        else if (format === 'heading' || format === 'bullet' || format === 'number') transformLines(format);
-        const formatHint = target.querySelector('#help-editor-hint');
-        if (formatHint) formatHint.textContent = 'Formatierung eingefügt. Du kannst den Markdown-Text weiter bearbeiten.';
-      };
-    });
-    target.querySelectorAll('[data-help-action]').forEach((button) => {
-      button.addEventListener('mousedown', (event) => event.preventDefault());
-      button.onclick = () => {
-        const start = editor.selectionStart;
-        const end = editor.selectionEnd;
-        const selected = editor.value.slice(start, end);
-        if (button.dataset.helpAction === 'link') {
-          const url = window.prompt('Zieladresse des Links eingeben:', 'https://');
-          if (!url) return;
-          const label = (selected || 'Linktext').replace(/[\[\]]/g, '');
-          const replacement = `[${label}](${url.trim()})`;
-          replaceSelection(replacement, start, end, [1, 1 + label.length]);
-        } else if (button.dataset.helpAction === 'table') {
-          const table = '| Überschrift 1 | Überschrift 2 |\n| --- | --- |\n| Inhalt | Inhalt |\n| Inhalt | Inhalt |';
-          const insertion = `\n\n${table}\n\n`;
-          const cellStart = insertion.indexOf('Überschrift 1');
-          replaceSelection(insertion, start, end, [cellStart, cellStart + 'Überschrift 1'.length]);
-        } else if (button.dataset.helpAction === 'image') {
-          const path = window.prompt('Relativer Bildpfad unter assets/help/media/:', 'assets/help/media/image1.jpg');
-          if (!path) return;
-          const localPath = path.trim().replace(/^\/+/, '');
-          if (!/^assets\/help\/media\/[A-Za-z0-9._/-]+$/.test(localPath) || localPath.split('/').includes('..')) {
-            message.textContent = 'Bitte einen Bildpfad innerhalb von assets/help/media/ angeben.';
-            return;
-          }
-          const alt = (window.prompt('Bildbeschreibung (Alternativtext):', 'Bildbeschreibung') || 'Bildbeschreibung').replace(/[\[\]]/g, '');
-          replaceSelection(`![${alt}](${localPath})`, start, end);
-        }
-      };
-    });
-
-    target.querySelector('#help-form').onsubmit = async (event) => {
-      event.preventDefault();
-      const saveButton = target.querySelector('#help-form button[type="submit"]');
-      saveButton.disabled = true;
-      if (await persistHelp()) await refresh();
-      else saveButton.disabled = false;
     };
     return;
   }
