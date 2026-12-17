@@ -3,6 +3,7 @@
 import datetime as dt
 import email.policy
 import html
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import sys
 from email.message import EmailMessage
 from email.utils import formataddr
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 FROM_EMAIL = "vfb-app@vfb-groetzingen.de"
@@ -148,10 +149,124 @@ def load_attachments(item):
     return attachments
 
 
+RICH_MAIL_BODY_PREFIX = "<!--vfb-mail-html-v1-->"
+RICH_MAIL_TAGS = {"p", "div", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "a", "img"}
+RICH_MAIL_BLOCK_TAGS = {"p", "div", "ul", "ol"}
+RICH_MAIL_VOID_TAGS = {"br", "img"}
+RICH_MAIL_BLOCKED_TAGS = {"script", "style", "iframe", "object", "embed", "svg", "math", "template"}
+INLINE_IMAGE_MIME = {"image/jpeg", "image/png", "image/webp"}
+
+
+class RichMailHtmlSanitizer(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.html_parts = []
+        self.text_parts = []
+        self.inline_ids = []
+        self.open_tags = []
+        self.skip_depth = 0
+
+    def _plain_break(self, count=1):
+        current = "".join(self.text_parts)
+        if not current:
+            return
+        trailing = len(current) - len(current.rstrip("\n"))
+        if trailing < count:
+            self.text_parts.append("\n" * (count - trailing))
+
+    @staticmethod
+    def _safe_link(value):
+        value = str(value or "").strip()
+        if re.search(r"[\x00-\x20]", value):
+            return ""
+        parsed = urlsplit(value)
+        if parsed.scheme in {"http", "https"} and parsed.netloc:
+            return value
+        if parsed.scheme == "mailto" and parsed.path:
+            return value
+        return ""
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if self.skip_depth:
+            if tag in RICH_MAIL_BLOCKED_TAGS:
+                self.skip_depth += 1
+            return
+        if tag in RICH_MAIL_BLOCKED_TAGS:
+            self.skip_depth = 1
+            return
+        if tag not in RICH_MAIL_TAGS:
+            return
+        attributes = dict(attrs)
+        if tag in RICH_MAIL_BLOCK_TAGS:
+            self._plain_break(2)
+        elif tag == "li":
+            self._plain_break(1)
+            self.text_parts.append("• ")
+        elif tag == "br":
+            self.html_parts.append("<br>")
+            self.text_parts.append("\n")
+            return
+        elif tag == "img":
+            source = str(attributes.get("src") or "")
+            match = re.fullmatch(r"cid:([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})", source, re.I)
+            alt = str(attributes.get("alt") or "")[:200]
+            if match:
+                identifier = match.group(1).lower()
+                self.html_parts.append(f'<img src="cid:{identifier}" alt="{html.escape(alt, quote=True)}">')
+                if identifier not in self.inline_ids:
+                    self.inline_ids.append(identifier)
+                self.text_parts.append(alt or "[Bild]")
+            elif alt:
+                self.html_parts.append(html.escape(alt))
+                self.text_parts.append(alt)
+            return
+        if tag == "a":
+            href = self._safe_link(attributes.get("href"))
+            self.html_parts.append(f'<a href="{html.escape(href, quote=True)}">' if href else "<a>")
+        else:
+            self.html_parts.append(f"<{tag}>")
+        if tag not in RICH_MAIL_VOID_TAGS:
+            self.open_tags.append(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if self.skip_depth:
+            if tag in RICH_MAIL_BLOCKED_TAGS:
+                self.skip_depth = max(0, self.skip_depth - 1)
+            return
+        if tag not in RICH_MAIL_TAGS or tag in RICH_MAIL_VOID_TAGS or tag not in self.open_tags:
+            return
+        while self.open_tags:
+            opened = self.open_tags.pop()
+            self.html_parts.append(f"</{opened}>")
+            if opened == tag:
+                break
+        if tag in {"p", "div", "li"}:
+            self._plain_break(1)
+
+    def handle_data(self, data):
+        if self.skip_depth or not data:
+            return
+        self.html_parts.append(html.escape(data))
+        self.text_parts.append(data)
+
+
+def sanitize_rich_mail_body(source):
+    parser = RichMailHtmlSanitizer()
+    parser.feed(source or "")
+    parser.close()
+    while parser.open_tags:
+        parser.html_parts.append(f"</{parser.open_tags.pop()}>")
+    plain = "".join(parser.text_parts).replace("\xa0", " ")
+    plain = re.sub(r"[ \t]*\n[ \t]*", "\n", plain)
+    plain = re.sub(r"\n{3,}", "\n\n", plain).strip()
+    return "".join(parser.html_parts), plain, parser.inline_ids
+
+
 def text_to_html(source):
     paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", source or "") if paragraph.strip()]
     return "".join(f"<p>{'<br>'.join(html.escape(line) for line in paragraph.splitlines())}</p>" for paragraph in paragraphs)
-
 
 def build_message(item, attachments=None):
     to_addresses = item.get("to_addresses") or []
@@ -169,9 +284,42 @@ def build_message(item, attachments=None):
     subject = str(item.get("subject") or "").strip()
     if not subject or len(subject) > 200 or "\r" in subject or "\n" in subject:
         raise RuntimeError("Ungültiger Betreff.")
-    body = str(item.get("body_text") or "").strip()
-    if not body or len(body) > 20000:
+    stored_body = str(item.get("body_text") or "").strip()
+    if not stored_body or len(stored_body) > 20000:
         raise RuntimeError("Ungültiger Nachrichtentext.")
+    is_rich = stored_body.startswith(RICH_MAIL_BODY_PREFIX)
+    if is_rich:
+        rich_fragment, body, inline_ids = sanitize_rich_mail_body(stored_body[len(RICH_MAIL_BODY_PREFIX):])
+        html_body = f"<html><body>{rich_fragment}</body></html>"
+        if not body and not inline_ids:
+            raise RuntimeError("Ungültiger Nachrichtentext.")
+    else:
+        body = stored_body
+        html_body = f"<html><body>{text_to_html(body)}</body></html>"
+        inline_ids = []
+
+    attachments = attachments or []
+    if len(attachments) > MAX_ATTACHMENTS:
+        raise RuntimeError("Höchstens fünf Dateien dürfen angehängt werden.")
+    total_bytes = 0
+    uploads_by_id = {}
+    for attachment in attachments:
+        mime_type = attachment.get("mime_type")
+        filename = str(attachment.get("filename") or "")
+        content = attachment.get("content")
+        upload_id = str(attachment.get("upload_id") or "").lower()
+        if mime_type not in ALLOWED_MIME or not filename or any(char in filename for char in "\r\n\x00") or not isinstance(content, bytes):
+            raise RuntimeError("Ungültiger Mailanhang.")
+        total_bytes += len(content)
+        if total_bytes > MAX_ATTACHMENT_BYTES:
+            raise RuntimeError("Die gemeinsame Größe aller Anhänge überschreitet 5 MB.")
+        if upload_id:
+            uploads_by_id[upload_id] = attachment
+    for identifier in inline_ids:
+        image = uploads_by_id.get(identifier)
+        if not image or image.get("mime_type") not in INLINE_IMAGE_MIME:
+            raise RuntimeError("Ein eingebettetes Bild ist nicht als eigener Bildanhang verfügbar.")
+
     display_name = str(item.get("sender_display_name") or "").strip()[:100]
     reply_to = str(item.get("reply_to_email") or "").strip()
     if not display_name or any(char in display_name for char in "\r\n") or not EMAIL_RE.fullmatch(reply_to):
@@ -185,24 +333,22 @@ def build_message(item, attachments=None):
     # BCC is intentionally not exposed as a visible header; these addresses are supplied only in the SMTP envelope.
     message["Subject"] = subject
     message.set_content(body)
-    message.add_alternative(f"<html><body>{text_to_html(body)}</body></html>", subtype="html")
-    attachments = attachments or []
-    if len(attachments) > MAX_ATTACHMENTS:
-        raise RuntimeError("Höchstens fünf Dateien dürfen angehängt werden.")
-    total_bytes = 0
+    message.add_alternative(html_body, subtype="html")
+    html_part = message.get_payload()[-1]
+    for identifier in inline_ids:
+        attachment = uploads_by_id[identifier]
+        _, subtype = attachment["mime_type"].split("/", 1)
+        html_part.add_related(
+            attachment["content"], maintype="image", subtype=subtype,
+            cid=f"<{identifier}>", filename=attachment["filename"], disposition="inline"
+        )
+    inline_set = set(inline_ids)
     for attachment in attachments:
-        mime_type = attachment.get("mime_type")
-        filename = str(attachment.get("filename") or "")
-        content = attachment.get("content")
-        if mime_type not in ALLOWED_MIME or not filename or any(char in filename for char in "\r\n\x00") or not isinstance(content, bytes):
-            raise RuntimeError("Ungültiger Mailanhang.")
-        total_bytes += len(content)
-        if total_bytes > MAX_ATTACHMENT_BYTES:
-            raise RuntimeError("Die gemeinsame Größe aller Anhänge überschreitet 5 MB.")
-        maintype, subtype = mime_type.split("/", 1)
-        message.add_attachment(content, maintype=maintype, subtype=subtype, filename=filename)
+        if str(attachment.get("upload_id") or "").lower() in inline_set:
+            continue
+        maintype, subtype = attachment["mime_type"].split("/", 1)
+        message.add_attachment(attachment["content"], maintype=maintype, subtype=subtype, filename=attachment["filename"])
     return message, all_recipients
-
 
 def smtp_connect():
     smtp = smtplib.SMTP_SSL("smtp.strato.de", 465, timeout=35, context=ssl.create_default_context())
