@@ -472,7 +472,11 @@ begin
     end if;
 
     v_subject := replace(replace(replace(replace(btrim(p_subject_template), '{{Anrede}}', v_salutation), '{{Vorname}}', v_first_name), '{{Nachname}}', v_last_name), '{{Name}}', v_name);
-    v_body := replace(replace(replace(replace(btrim(p_body_template), '{{Anrede}}', v_salutation), '{{Vorname}}', v_first_name), '{{Nachname}}', v_last_name), '{{Name}}', v_name);
+    if left(btrim(p_body_template), char_length('<!--vfb-mail-html-v1-->')) = '<!--vfb-mail-html-v1-->' then
+      v_body := replace(replace(replace(replace(btrim(p_body_template), '{{Anrede}}', replace(replace(replace(replace(replace(v_salutation, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), chr(34), '&quot;'), chr(39), '&#39;')), '{{Vorname}}', replace(replace(replace(replace(replace(v_first_name, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), chr(34), '&quot;'), chr(39), '&#39;')), '{{Nachname}}', replace(replace(replace(replace(replace(v_last_name, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), chr(34), '&quot;'), chr(39), '&#39;')), '{{Name}}', replace(replace(replace(replace(replace(v_name, '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), chr(34), '&quot;'), chr(39), '&#39;'));
+    else
+      v_body := replace(replace(replace(replace(btrim(p_body_template), '{{Anrede}}', v_salutation), '{{Vorname}}', v_first_name), '{{Nachname}}', v_last_name), '{{Name}}', v_name);
+    end if;
     if position('{{' in v_subject) > 0 or position('}}' in v_subject) > 0
        or position('{{' in v_body) > 0 or position('}}' in v_body) > 0 then
       raise exception 'Unbekannter Serienbrief-Platzhalter. Erlaubt sind {{Anrede}}, {{Vorname}}, {{Nachname}} und {{Name}}.' using errcode = '22023';
