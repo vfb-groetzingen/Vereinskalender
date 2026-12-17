@@ -2,7 +2,7 @@ const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const MAX_RECIPIENTS = 50;
 export const MAX_MAIL_MERGE_RECIPIENTS = 100;
-const MAX_MAIL_MERGE_CSV_BYTES = 1024 * 1024;
+const MAX_MAIL_MERGE_FILE_BYTES = 1024 * 1024;
 const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const MAIL_FROM = 'vfb-app@vfb-groetzingen.de';
 
@@ -38,18 +38,13 @@ function parseCsvRows(text, delimiter) {
   return rows;
 }
 
-const normalizeCsvHeader = (value) => String(value || '').normalize('NFKD')
+const normalizeMailMergeHeader = (value) => String(value || '').normalize('NFKD')
   .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-export function parseMailMergeCsv(source) {
-  let text = String(source || '').replace(/^\uFEFF/, '');
-  if (!text.trim()) throw new Error('Die CSV-Datei ist leer.');
-  const firstLine = text.split(/\r\n|\n|\r/, 1)[0] || '';
-  const semicolons = (firstLine.match(/;/g) || []).length;
-  const commas = (firstLine.match(/,/g) || []).length;
-  const delimiter = semicolons >= commas && semicolons > 0 ? ';' : ',';
-  const rows = parseCsvRows(text, delimiter);
-  if (rows.length < 2) throw new Error('Die CSV-Datei braucht eine Kopfzeile und mindestens einen Empfänger.');
+export function parseMailMergeRows(rows, formatName = 'Datei') {
+  if (!Array.isArray(rows) || rows.length < 2 || !Array.isArray(rows[0])) {
+    throw new Error(`Die ${formatName}-Datei braucht eine Kopfzeile und mindestens einen Empfänger.`);
+  }
   const aliases = {
     anrede: 'salutation', titel: 'salutation', salutation: 'salutation',
     vorname: 'first_name', firstname: 'first_name',
@@ -57,11 +52,11 @@ export function parseMailMergeCsv(source) {
     name: 'name', fullname: 'name',
     email: 'email', emailadresse: 'email', mail: 'email', mailadresse: 'email'
   };
-  const headers = rows[0].map((header) => aliases[normalizeCsvHeader(header)] || '');
+  const headers = rows[0].map((header) => aliases[normalizeMailMergeHeader(header)] || '');
   const indexes = {};
   headers.forEach((key, index) => {
     if (!key) return;
-    if (indexes[key] !== undefined) throw new Error(`Die CSV-Kopfzeile enthält die Spalte „${key}“ mehrfach.`);
+    if (indexes[key] !== undefined) throw new Error(`Die ${formatName}-Kopfzeile enthält die Spalte „${key}“ mehrfach.`);
     indexes[key] = index;
   });
   if (indexes.salutation === undefined || indexes.email === undefined
@@ -71,8 +66,8 @@ export function parseMailMergeCsv(source) {
   const recipients = [];
   const seen = new Set();
   rows.slice(1).forEach((cells, rowOffset) => {
-    if (!cells.some((cell) => String(cell || '').trim())) return;
-    const cell = (key) => indexes[key] === undefined ? '' : String(cells[indexes[key]] || '').trim();
+    if (!Array.isArray(cells) || !cells.some((cell) => String(cell ?? '').trim())) return;
+    const cell = (key) => indexes[key] === undefined ? '' : String(cells[indexes[key]] ?? '').trim();
     const recipient = {
       salutation: cell('salutation'),
       first_name: cell('first_name'),
@@ -97,10 +92,51 @@ export function parseMailMergeCsv(source) {
       throw new Error(`Höchstens ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger pro Serienbrief.`);
     }
   });
-  if (!recipients.length) throw new Error('Die CSV-Datei enthält keine Empfänger.');
+  if (!recipients.length) throw new Error(`Die ${formatName}-Datei enthält keine Empfänger.`);
   return recipients;
 }
 
+export function parseMailMergeCsv(source) {
+  const text = String(source || '').replace(/^\uFEFF/, '');
+  if (!text.trim()) throw new Error('Die CSV-Datei ist leer.');
+  const firstLine = text.split(/\r\n|\n|\r/, 1)[0] || '';
+  const semicolons = (firstLine.match(/;/g) || []).length;
+  const commas = (firstLine.match(/,/g) || []).length;
+  const delimiter = semicolons >= commas && semicolons > 0 ? ';' : ',';
+  return parseMailMergeRows(parseCsvRows(text, delimiter), 'CSV');
+}
+
+export async function parseMailMergeFile(file) {
+  const fileName = String(file?.name || '').toLowerCase();
+  const extension = fileName.includes('.') ? fileName.split('.').pop() : '';
+  if (!['csv', 'xls', 'xlsx'].includes(extension)) {
+    throw new Error('Bitte eine CSV-, XLS- oder XLSX-Datei auswählen.');
+  }
+  const size = Number(file?.size);
+  if (!Number.isFinite(size) || size < 1 || size > MAX_MAIL_MERGE_FILE_BYTES) {
+    throw new Error('Die Datei ist leer oder größer als 1 MB.');
+  }
+  if (extension === 'csv') return parseMailMergeCsv(await file.text());
+
+  let XLSX;
+  let workbook;
+  try {
+    XLSX = await import('../vendor/xlsx.mjs');
+    workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
+  } catch {
+    throw new Error('Die Excel-Datei konnte nicht gelesen werden. Bitte eine gültige XLS- oder XLSX-Datei auswählen.');
+  }
+  const firstSheetName = workbook?.SheetNames?.[0];
+  const firstSheet = firstSheetName ? workbook.Sheets?.[firstSheetName] : null;
+  if (!firstSheet) throw new Error('Die Excel-Datei enthält kein lesbares Tabellenblatt.');
+  let rows;
+  try {
+    rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: true, blankrows: false, defval: '' });
+  } catch {
+    throw new Error('Das erste Tabellenblatt der Excel-Datei konnte nicht gelesen werden.');
+  }
+  return parseMailMergeRows(rows, 'Excel');
+}
 export function personalizeMailMergeTemplate(template, recipient) {
   const fullName = recipient.name || [recipient.first_name, recipient.last_name].filter(Boolean).join(' ');
   const values = {
@@ -176,7 +212,8 @@ export async function renderMailComposer(app, store, setNotice) {
   const usableProfiles = profiles.length ? profiles : [{ id: 'default', label: 'VfB Grötzingen', display_name: 'VfB Grötzingen', reply_to: MAIL_FROM }];
   const profileOptions = usableProfiles.map((profile) => `<option value="${esc(profile.id)}">${esc(profile.label || profile.display_name || 'Antwortprofil')} · Antworten an ${esc(profile.reply_to)}</option>`).join('');
   const signature = signatureToPlain(config?.event_signature_html ?? 'Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/');
-  const mailMergeSampleUrl = new URL('../templates/serienbrief-empfaenger-beispiel.csv', import.meta.url).href;
+  const mailMergeSampleCsvUrl = new URL('../templates/serienbrief-empfaenger-beispiel.csv', import.meta.url).href;
+  const mailMergeSampleXlsxUrl = new URL('../templates/serienbrief-empfaenger-beispiel.xlsx', import.meta.url).href;
   const docOptions = documents.map((item) => `<label class="check mail-document-option"><input type="checkbox" data-mail-document="${esc(item.id)}"><span><strong>${esc(item.title)}</strong><small>${esc(item.file_name)} · ${(Number(item.file_size || 0) / 1024).toFixed(0)} KB</small></span></label>`).join('');
   const historyRows = buildHistoryRows(history);
 
@@ -200,7 +237,7 @@ export async function renderMailComposer(app, store, setNotice) {
             <p class="hint mail-address-examples">Beispiele: <code>mail@gmail.de</code> · <code>mail@gmail.de, mail@web.de</code> · <code>mail@gmail.de; mail@web.de</code></p>
           </div>
           <div id="mc-series-fields" class="mail-series-fields" hidden>
-            <div class="field"><label for="mc-series-csv">Empfängerliste als CSV</label><input id="mc-series-csv" class="input" type="file" accept=".csv,text/csv"><p class="hint">Spalten: Anrede, Vorname, Nachname, E-Mail-Adresse. Alternativ ist eine Spalte „Name“ möglich. Maximal ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger und 1 MB. <a href="${esc(mailMergeSampleUrl)}" download>Beispiel-CSV herunterladen</a>.</p></div>
+            <div class="field"><label for="mc-series-csv">Empfängerliste als CSV oder Excel</label><input id="mc-series-csv" class="input" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p class="hint">Spalten: Anrede, Vorname, Nachname, E-Mail-Adresse. Alternativ ist eine Spalte „Name“ möglich. Bei Excel werden das erste Tabellenblatt und die erste Zeile als Kopfzeile verwendet. Maximal ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger und 1 MB. Beispiele: <a href="${esc(mailMergeSampleCsvUrl)}" download>CSV</a> · <a href="${esc(mailMergeSampleXlsxUrl)}" download>Excel</a>.</p></div>
             <p id="mc-series-summary" class="mail-attachment-summary" role="status" aria-live="polite">Noch keine Empfängerliste geladen.</p>
             <div id="mc-series-preview" class="mail-series-preview" hidden><strong>Vorschau für den ersten Eintrag</strong><p id="mc-series-preview-subject"></p><pre id="mc-series-preview-body"></pre></div>
             <p class="hint">Platzhalter: <code>{{Anrede}}</code>, <code>{{Vorname}}</code>, <code>{{Nachname}}</code>, <code>{{Name}}</code>. CC/BCC sind im Serienbrief-Modus ausgeschaltet; Empfänger sehen einander nicht.</p>
@@ -351,17 +388,17 @@ export async function renderMailComposer(app, store, setNotice) {
     const file = seriesFileInput.files?.[0];
     seriesFileInput.value = '';
     if (!file) return;
-    if (file.size < 1 || file.size > MAX_MAIL_MERGE_CSV_BYTES) {
+    if (file.size < 1 || file.size > MAX_MAIL_MERGE_FILE_BYTES) {
       seriesRecipients = [];
-      seriesSummary.textContent = 'Die CSV-Datei ist leer oder größer als 1 MB.';
+      seriesSummary.textContent = 'Die Datei ist leer oder größer als 1 MB.';
       seriesPreview.hidden = true;
-      setError('Bitte eine CSV-Datei bis 1 MB auswählen.');
+      setError('Bitte eine CSV- oder Excel-Datei bis 1 MB auswählen.');
       return;
     }
     loadingSeries = true;
     updateSummary();
     try {
-      seriesRecipients = parseMailMergeCsv(await file.text());
+      seriesRecipients = await parseMailMergeFile(file);
       seriesSummary.textContent = `${seriesRecipients.length} Empfänger geladen. Jede Person erhält eine separate E-Mail.`;
       setError('');
       updateSeriesPreview();
@@ -369,7 +406,7 @@ export async function renderMailComposer(app, store, setNotice) {
       seriesRecipients = [];
       seriesSummary.textContent = 'Empfängerliste konnte nicht geladen werden.';
       seriesPreview.hidden = true;
-      setError(error?.message || 'CSV-Datei konnte nicht gelesen werden.');
+      setError(error?.message || 'Datei konnte nicht gelesen werden.');
     } finally {
       loadingSeries = false;
       updateSummary();
@@ -408,7 +445,7 @@ export async function renderMailComposer(app, store, setNotice) {
     const bcc = seriesMode ? [] : parseMailRecipients(app.querySelector('#mc-bcc').value);
     const all = [...to, ...cc, ...bcc];
     if (seriesMode) {
-      if (!seriesRecipients.length) return setError('Bitte eine gültige CSV-Empfängerliste laden.');
+      if (!seriesRecipients.length) return setError('Bitte eine gültige CSV- oder Excel-Empfängerliste laden.');
     } else {
       if (!all.length) return setError('Bitte mindestens eine gültige Empfängeradresse in An, CC oder BCC eingeben.');
       if (all.some((address) => !isMailAddress(address))) return setError('Mindestens eine E-Mail-Adresse ist ungültig. Trenne Adressen mit Komma oder Semikolon.');
