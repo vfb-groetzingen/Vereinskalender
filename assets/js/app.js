@@ -4,6 +4,7 @@ import * as LY from './layout.js';
 import { ROOT, loadSeed, createStore, friendlyError } from './data.js';
 import { createQrMatrix, qrMatrixToSvgDataUrl, qrMatrixToPngDataUrl } from './qr-generator.js';
 import { renderAnnualEvents } from './annual-events.js';
+import { renderMailComposer } from './mail-composer.js';
 import { calendarColorsForResources, calendarColorStyles, normalizeCalendarColor } from './calendar-colors.js';
 import { DEFAULT_ADMIN_NAV, DEFAULT_CONFIG_NAV, normaliseMenu, mountConfiguration } from './admin-config.js';
 
@@ -64,6 +65,7 @@ function parseRoute() {
   if (p === '/belegungsplan/gesamt') return { name: 'combinedPlan' };
   if (p === '/admin') return { name: 'admin', section: new URLSearchParams(location.search).get('section') || 'overview', config: new URLSearchParams(location.search).get('config') || 'general' };
   if (p === '/ereignisse') return { name: 'annualEvents' };
+  if (p === '/mail') return { name: 'mailComposer' };
   if (p === '/kalender-abonnieren') return { name: 'calendarSubscription' };
   const m = p.match(/^\/raeume\/([a-z0-9-]+)$/);
   if (m) {
@@ -191,6 +193,7 @@ function renderHeader() {
     : '<button type="button" class="btn btn-ghost" id="btn-login">Anmelden</button>';
   const adminLink = s.mode === 'supabase' && s.isAdmin() ? `<a href="${BASE}/admin" data-link="/admin">Administration</a>` : '';
   const eventsLink = s.mode === 'supabase' && s.isEditor() ? `<a href="${BASE}/ereignisse" data-link="/ereignisse">Ereignisse</a>` : '';
+  const mailLink = s.mode === 'supabase' && s.isEditor() ? `<a href="${BASE}/mail" data-link="/mail">E-Mail</a>` : '';
   const passwordBtn = s.mode === 'supabase' && s.session ? '<button type="button" class="btn btn-ghost" id="btn-password">Passwort</button>' : '';
   $('#header').innerHTML = `
     <div class="wrap topbar">
@@ -200,6 +203,7 @@ function renderHeader() {
         <a href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt" aria-label="Gesamtbelegungsplan">Gesamtbelegungsplan</a>
         <a href="${BASE}/kalender-abonnieren" data-link="/kalender-abonnieren">Kalender abonnieren</a>
         ${eventsLink}
+        ${mailLink}
         ${adminLink}
       </nav>
       <div class="auth">${demo}${who}${passwordBtn}${authBtn}</div>
@@ -2395,13 +2399,14 @@ async function render() {
     else if (route.name === 'combinedPlan') await renderCombinedPlan();
     else if (route.name === 'admin') await renderAdmin();
     else if (route.name === 'annualEvents') await renderAnnualEvents(app, S.store, setNotice);
+    else if (route.name === 'mailComposer') await renderMailComposer(app, S.store, setNotice);
     else if (route.name === 'calendarSubscription') renderCalendarSubscription();
     else renderNotFound();
   } catch (err) {
     app.innerHTML = `<p class="notice notice-error">Die Daten konnten nicht geladen werden: ${esc(friendlyError(err))}</p>`;
   }
   renderNotice();
-  document.title = (route.name === 'room' ? route.res.name + ' · ' : route.name === 'plan' ? 'Belegungsplan · ' : route.name === 'combinedPlan' ? 'Gesamtbelegungsplan · ' : route.name === 'admin' ? 'Administration · ' : route.name === 'annualEvents' ? 'Ereignisse · ' : route.name === 'calendarSubscription' ? 'Kalender abonnieren · ' : '') + S.seed.settings.vereins_name;
+  document.title = (route.name === 'room' ? route.res.name + ' · ' : route.name === 'plan' ? 'Belegungsplan · ' : route.name === 'combinedPlan' ? 'Gesamtbelegungsplan · ' : route.name === 'admin' ? 'Administration · ' : route.name === 'annualEvents' ? 'Ereignisse · ' : route.name === 'mailComposer' ? 'E-Mail versenden · ' : route.name === 'calendarSubscription' ? 'Kalender abonnieren · ' : '') + S.seed.settings.vereins_name;
 }
 
 async function boot() {

@@ -472,6 +472,59 @@ export class SupabaseStore {
     return this._req(`/rest/v1/event_documents?id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', body: { active: false }, prefer: 'return=representation' });
   }
 
+  async getMailComposerHistory() {
+    if (!this.isEditor()) throw { code: '42501', message: 'Keine Berechtigung.' };
+    return this._req('/rest/v1/mail_composer_outbox?select=id,subject,to_addresses,cc_addresses,bcc_addresses,status,created_at,sent_at,error&order=created_at.desc&limit=20');
+  }
+  async queueComposerMail({ to, cc, bcc, profileId, subject, bodyText, documentIds = [], uploadIds = [] }) {
+    if (!this.isEditor()) throw { code: '42501', message: 'Keine Berechtigung.' };
+    return this._req('/rest/v1/rpc/queue_mail_composer_message', {
+      method: 'POST', body: {
+        p_to_addresses: to, p_cc_addresses: cc, p_bcc_addresses: bcc,
+        p_profile_id: profileId, p_subject: subject, p_body_text: bodyText,
+        p_document_ids: documentIds, p_upload_ids: uploadIds
+      }
+    });
+  }
+  async uploadMailComposerAttachment(file) {
+    if (!this.isEditor() || !this.session?.access_token || !this.userId) throw { code: '42501', message: 'Bitte mit einem berechtigten Konto anmelden.' };
+    const allowed = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+    if (!allowed.has(file.type) || file.size < 1 || file.size > 5 * 1024 * 1024) throw new Error('Nur PDF, JPG, PNG oder WebP bis 5 MB sind erlaubt.');
+    const id = crypto.randomUUID();
+    const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-100) || 'datei';
+    const path = `${this.userId}/${id}/${safeName}`;
+    const headers = { apikey: this.key, Authorization: `Bearer ${this.session.access_token}`, 'Content-Type': file.type };
+    const uploaded = await fetch(`${this.url}/storage/v1/object/mail-composer-files/${path.split('/').map(encodeURIComponent).join('/')}`, {
+      method: 'POST', headers: { ...headers, 'x-upsert': 'false' }, body: file
+    });
+    const uploadText = await uploaded.text();
+    if (!uploaded.ok) throw { status: uploaded.status, message: uploadText || 'Datei konnte nicht hochgeladen werden.' };
+    try {
+      const registered = await this._req('/rest/v1/rpc/register_mail_composer_upload', {
+        method: 'POST', body: { p_upload_id: id, p_storage_path: path, p_file_name: safeName, p_mime_type: file.type, p_file_size: file.size }
+      });
+      return Array.isArray(registered) ? registered[0] : registered;
+    } catch (error) {
+      await fetch(`${this.url}/storage/v1/object/mail-composer-files`, {
+        method: 'DELETE', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [path] })
+      }).catch(() => {});
+      throw error;
+    }
+  }
+  async deleteMailComposerAttachment(id) {
+    if (!this.isEditor() || !this.session?.access_token) throw { code: '42501', message: 'Keine Berechtigung.' };
+    const rows = await this._req(`/rest/v1/mail_composer_uploads?select=storage_path&id=eq.${encodeURIComponent(id)}&created_by=eq.${encodeURIComponent(this.userId)}&limit=1`);
+    const path = rows?.[0]?.storage_path;
+    if (!path) throw new Error('Datei wurde nicht gefunden.');
+    const headers = { apikey: this.key, Authorization: `Bearer ${this.session.access_token}` };
+    const deleted = await fetch(`${this.url}/storage/v1/object/mail-composer-files`, {
+      method: 'DELETE', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [path] })
+    });
+    const text = await deleted.text();
+    if (!deleted.ok) throw { status: deleted.status, message: text || 'Datei konnte nicht entfernt werden.' };
+    await this._req('/rest/v1/rpc/release_mail_composer_upload', { method: 'POST', body: { p_upload_id: id } });
+  }
+
   async getAnnualEventCalendarOccurrences({ from, to, resourceIds = null }) {
     const localDate = (date) => ymd(date);
     return this._req('/rest/v1/rpc/get_annual_event_calendar_occurrences', {
