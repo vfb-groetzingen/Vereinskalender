@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { isMailAddress, parseMailRecipients, parseMailMergeCsv, personalizeMailMergeTemplate, MAX_MAIL_MERGE_RECIPIENTS } from '../assets/js/mail-composer.js';
+import { isMailAddress, parseMailRecipients, parseMailMergeCsv, parseMailMergeRows, parseMailMergeFile, personalizeMailMergeTemplate, MAX_MAIL_MERGE_RECIPIENTS } from '../assets/js/mail-composer.js';
 
 const migration = await readFile(new URL('../supabase/migration-mail-composer.sql', import.meta.url), 'utf8');
 const workflow = await readFile(new URL('../.github/workflows/booking-notifications.yml', import.meta.url), 'utf8');
 const storeSource = await readFile(new URL('../assets/js/data.js', import.meta.url), 'utf8');
 const sampleCsv = await readFile(new URL('../assets/templates/serienbrief-empfaenger-beispiel.csv', import.meta.url), 'utf8');
+const sampleXlsx = new Uint8Array(await readFile(new URL('../assets/templates/serienbrief-empfaenger-beispiel.xlsx', import.meta.url)));
+const sampleXls = new Uint8Array(await readFile(new URL('./fixtures/serienbrief-empfaenger-beispiel.xls', import.meta.url)));
+const spreadsheetFile = (name, bytes) => ({ name, size: bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+const sampleXlsxFile = (name = 'empfaenger.xlsx') => spreadsheetFile(name, sampleXlsx);
 
 test('accepts one recipient and trims comma- and semicolon-separated lists', () => {
   assert.deepEqual(parseMailRecipients('  person@example.org  '), ['person@example.org']);
@@ -47,6 +51,42 @@ test('loads the provided German CSV sample and normalizes its recipients', () =>
     salutation: 'Frau', first_name: 'Maria', last_name: 'Muster',
     name: 'Maria Muster', email: 'maria.muster@example.org'
   });
+});
+
+test('reads the Excel example from its first worksheet and normalizes recipients', async () => {
+  const recipients = await parseMailMergeFile(sampleXlsxFile());
+  assert.equal(recipients.length, 2);
+  assert.deepEqual(recipients[0], {
+    salutation: 'Frau', first_name: 'Maria', last_name: 'Muster',
+    name: 'Maria Muster', email: 'maria.muster@example.org'
+  });
+});
+
+test('reads legacy XLS files and dispatches CSV uploads', async () => {
+  const recipients = await parseMailMergeFile(spreadsheetFile('empfaenger.xls', sampleXls));
+  assert.equal(recipients.length, 2);
+  assert.equal(recipients[0].email, 'maria.muster@example.org');
+  const csv = { name: 'empfaenger.csv', size: sampleCsv.length, text: async () => sampleCsv };
+  assert.equal((await parseMailMergeFile(csv)).length, 2);
+});
+
+test('rejects oversized or unsupported recipient files', async () => {
+  const csv = { name: 'empfaenger.csv', size: sampleCsv.length, text: async () => sampleCsv };
+  assert.equal((await parseMailMergeFile(csv)).length, 2);
+  await assert.rejects(() => parseMailMergeFile({ ...csv, name: 'empfaenger.txt' }), /CSV-, XLS- oder XLSX-Datei/);
+  await assert.rejects(() => parseMailMergeFile({ ...csv, size: 1024 * 1024 + 1 }), /größer als 1 MB/);
+});
+
+test('validates shared row data and advertises the supported spreadsheet formats', async () => {
+  const normalized = parseMailMergeRows([
+    ['Anrede', 'Vorname', 'Nachname', 'E-Mail-Adresse'],
+    ['Frau', 'Anna', 'Beispiel', 'anna@example.org']
+  ], 'Excel');
+  assert.equal(normalized[0].name, 'Anna Beispiel');
+  assert.throws(() => parseMailMergeRows([['Anrede', 'Name', 'E-Mail-Adresse']], 'Excel'), /Excel-Datei braucht/);
+  const composer = await readFile(new URL('../assets/js/mail-composer.js', import.meta.url), 'utf8');
+  assert.match(composer, /\.xls,\.xlsx/);
+  assert.match(composer, /erste Tabellenblatt und die erste Zeile als Kopfzeile/);
 });
 
 test('parses comma CSV with quoted names and rejects missing, duplicate, or invalid recipients', () => {
