@@ -171,6 +171,54 @@ class BookingNotificationMailerTests(unittest.TestCase):
         self.assertEqual(status_updates[0]["status"], "skipped")
         self.assertIn("deaktiviert", status_updates[0]["error"])
 
+    def test_rich_booking_template_preserves_formatting_and_escapes_values(self):
+        template = {
+            "enabled": True,
+            "subject": "Buchung {{title}}",
+            "body": mailer.RICH_TEMPLATE_PREFIX + "<p>Termin: <strong>{{title}}</strong></p><p>{{signature}}</p>",
+        }
+        templates = {**mailer.DEFAULT_TEMPLATES, "confirmation": template}
+        config = ("VfB", "vorstand@example.org", templates, '<p><a href="https://example.org">VfB</a></p>')
+        item = {
+            "kind": "confirmation",
+            "recipient": "person@example.org",
+            "payload": {"title": "<img src=x onerror=alert(1)>"},
+        }
+        message = mailer.build_message(item, config)
+        html_body = message.get_body(preferencelist=("html",)).get_content()
+        plain_body = message.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("<strong>", html_body)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", html_body)
+        self.assertNotIn("<img", html_body)
+        self.assertIn('<a href="https://example.org"', html_body)
+        self.assertNotIn("<p><p>", html_body)
+        self.assertIn("VfB", plain_body)
+
+    def test_rich_booking_template_removes_unsafe_markup_and_links(self):
+        template = {
+            "enabled": True,
+            "subject": "Sicher",
+            "body": mailer.RICH_TEMPLATE_PREFIX + '<p onclick="alert(1)"><strong>Hallo</strong><script>alert(2)</script><a href="javascript:alert(3)">Link</a></p>',
+        }
+        templates = {**mailer.DEFAULT_TEMPLATES, "confirmation": template}
+        config = ("VfB", "vorstand@example.org", templates, "Gruß")
+        item = {"kind": "confirmation", "recipient": "person@example.org", "payload": {}}
+        html_body = mailer.build_message(item, config).get_body(preferencelist=("html",)).get_content()
+        self.assertIn("<strong>Hallo</strong>", html_body)
+        self.assertNotIn("onclick", html_body)
+        self.assertNotIn("<script", html_body)
+        self.assertNotIn("javascript:", html_body)
+
+    def test_legacy_plain_template_is_still_supported_and_escaped_for_html(self):
+        templates = {**mailer.DEFAULT_TEMPLATES, "confirmation": {"subject": "Info", "body": "Termin: {{title}}"}}
+        config = ("VfB", "vorstand@example.org", templates, "Gruß")
+        item = {"kind": "confirmation", "recipient": "person@example.org", "payload": {"title": "<b>kein HTML</b>"}}
+        message = mailer.build_message(item, config)
+        html_body = message.get_body(preferencelist=("html",)).get_content()
+        plain_body = message.get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("&lt;b&gt;kein HTML&lt;/b&gt;", html_body)
+        self.assertIn("<b>kein HTML</b>", plain_body)
+
     def test_retry_backoff_caps_at_one_hour(self):
         self.assertEqual(min(5 * (2 ** (1 - 1)), 60), 5)
         self.assertEqual(min(5 * (2 ** (4 - 1)), 60), 40)

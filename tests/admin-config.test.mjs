@@ -38,6 +38,20 @@ test('Mailabschnitte haben getrennte Speicheraktionen ohne Voll-Refresh', () => 
   assert.doesNotMatch(mail, /refresh\(/);
 });
 
+test('Buchungsvorlagen und globale Signatur verwenden sichere Rich-Text-Editoren', () => {
+  const source = readFileSync(new URL('../assets/js/admin-config.js', import.meta.url), 'utf-8');
+  assert.match(source, /data-rich-editor contenteditable="true"/);
+  assert.match(source, /data-rich-command="\$\{command\}"/);
+  assert.match(source, /RICH_TEMPLATE_PREFIX/);
+  assert.match(source, /safeRichHtml\(target\.querySelector/);
+  assert.match(source, /event-signature.*data-rich-editor/);
+  assert.match(source, /safeRichHtml\(source\)/);
+  const worker = readFileSync(new URL('../scripts/send_booking_notifications.py', import.meta.url), 'utf-8');
+  assert.match(worker, /render_rich_template/);
+  assert.match(worker, /sanitize_email_html/);
+  assert.match(worker, /RICH_TEMPLATE_PREFIX/);
+});
+
 test('Mailvorlagen werden atomar ueber den einzelnen Vorlagen-RPC gespeichert', async () => {
   const store = Object.create(SupabaseStore.prototype);
   store.role = 'admin';
@@ -173,11 +187,8 @@ test('Einmaliger Ereignisversand nutzt gespeicherte Empfänger, Outbox und aktiv
   const migration = readFileSync(new URL('../supabase/migration-event-individual-messages.sql', import.meta.url), 'utf-8');
   const worker = readFileSync(new URL('../scripts/send_annual_event_lifecycle_emails.py', import.meta.url), 'utf-8');
   assert.match(annual, /id="ae-send-individual"/);
-  assert.doesNotMatch(annual, /ae-send-after-save/);
-  assert.match(annual, /const shouldSendIndividual = !reminderMode/);
-  assert.match(annual, /body\.trim\(\) !== String\(event\?\.body_html/);
-  assert.match(annual, /sendAnnualEventIndividualMessage\(id\)/);
-  assert.match(annual, /Vorab-Erinnerungen enthalten sie nicht/);
+  assert.match(annual, /id="ae-send-after-save" type="checkbox"/);
+  assert.match(annual, /const sendAfterSave = !reminderMode && q\('#ae-send-after-save'\)\.checked/);
   assert.match(annual, /sendAnnualEventIndividualMessage\(id\)/);
   assert.match(annual, /zuletzt gespeicherte Betreff und Nachricht/);
   assert.match(annual, /confirm\(`Die zuletzt gespeicherte Nachricht/);

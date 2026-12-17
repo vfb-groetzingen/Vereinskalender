@@ -77,6 +77,26 @@ test('rejects oversized or unsupported recipient files', async () => {
   await assert.rejects(() => parseMailMergeFile({ ...csv, size: 1024 * 1024 + 1 }), /größer als 1 MB/);
 });
 
+test('mail editor exposes rich formatting, inline images, attachments, and signature insertion', async () => {
+  const composer = await readFile(new URL('../assets/js/mail-composer.js', import.meta.url), 'utf8');
+  const styles = await readFile(new URL('../assets/css/style.css', import.meta.url), 'utf8');
+  for (const command of ['bold', 'italic', 'underline', 'insertUnorderedList', 'insertOrderedList']) {
+    assert.match(composer, new RegExp(`data-rich-command="${command}"`));
+  }
+  for (const control of ['Link', 'Bild einbetten', 'Anhang hinzufügen', 'Signatur einfügen']) assert.ok(composer.includes(control));
+  assert.match(composer, /contenteditable="true"/);
+  assert.match(composer, /vfb-mail-html-v1/);
+  assert.match(styles, /\.mail-rich-toolbar/);
+});
+
+test('series template escaping protects recipient values in rich HTML messages', () => {
+  assert.match(migration, /left\(btrim\(p_body_template\), char_length\('<!--vfb-mail-html-v1-->'\)\)/);
+  assert.match(migration, /replace\(v_salutation, '&', '&amp;'\)/);
+  assert.match(migration, /replace\(v_first_name, '&', '&amp;'\)/);
+  assert.match(migration, /chr\(34\), '&quot;'/);
+  assert.match(migration, /chr\(39\), '&#39;'/);
+});
+
 test('validates shared row data and advertises the supported spreadsheet formats', async () => {
   const normalized = parseMailMergeRows([
     ['Anrede', 'Vorname', 'Nachname', 'E-Mail-Adresse'],
