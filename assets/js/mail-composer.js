@@ -1,6 +1,8 @@
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const MAX_RECIPIENTS = 50;
+export const MAX_MAIL_MERGE_RECIPIENTS = 100;
+const MAX_MAIL_MERGE_CSV_BYTES = 1024 * 1024;
 const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const MAIL_FROM = 'vfb-app@vfb-groetzingen.de';
 
@@ -9,6 +11,106 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
 })[char]);
 export const isMailAddress = (value) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(value);
 export const parseMailRecipients = (value) => String(value || '').split(/[;,\r\n]+/).map((part) => part.trim()).filter(Boolean);
+
+function parseCsvRows(text, delimiter) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') { field += '"'; index += 1; }
+      else if (char === '"') quoted = false;
+      else field += char;
+    } else if (char === '"' && field.length === 0) quoted = true;
+    else if (char === delimiter) { row.push(field); field = ''; }
+    else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[index + 1] === '\n') index += 1;
+      row.push(field); field = '';
+      if (row.some((cell) => cell.trim())) rows.push(row);
+      row = [];
+    } else field += char;
+  }
+  if (quoted) throw new Error('Die CSV-Datei enthält ein nicht geschlossenes Anführungszeichen.');
+  row.push(field);
+  if (row.some((cell) => cell.trim())) rows.push(row);
+  return rows;
+}
+
+const normalizeCsvHeader = (value) => String(value || '').normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+export function parseMailMergeCsv(source) {
+  let text = String(source || '').replace(/^\uFEFF/, '');
+  if (!text.trim()) throw new Error('Die CSV-Datei ist leer.');
+  const firstLine = text.split(/\r\n|\n|\r/, 1)[0] || '';
+  const semicolons = (firstLine.match(/;/g) || []).length;
+  const commas = (firstLine.match(/,/g) || []).length;
+  const delimiter = semicolons >= commas && semicolons > 0 ? ';' : ',';
+  const rows = parseCsvRows(text, delimiter);
+  if (rows.length < 2) throw new Error('Die CSV-Datei braucht eine Kopfzeile und mindestens einen Empfänger.');
+  const aliases = {
+    anrede: 'salutation', titel: 'salutation', salutation: 'salutation',
+    vorname: 'first_name', firstname: 'first_name',
+    nachname: 'last_name', lastname: 'last_name',
+    name: 'name', fullname: 'name',
+    email: 'email', emailadresse: 'email', mail: 'email', mailadresse: 'email'
+  };
+  const headers = rows[0].map((header) => aliases[normalizeCsvHeader(header)] || '');
+  const indexes = {};
+  headers.forEach((key, index) => {
+    if (!key) return;
+    if (indexes[key] !== undefined) throw new Error(`Die CSV-Kopfzeile enthält die Spalte „${key}“ mehrfach.`);
+    indexes[key] = index;
+  });
+  if (indexes.salutation === undefined || indexes.email === undefined
+      || (indexes.name === undefined && indexes.first_name === undefined && indexes.last_name === undefined)) {
+    throw new Error('Benötigte Spalten: Anrede, Vorname und/oder Nachname (alternativ Name) sowie E-Mail-Adresse.');
+  }
+  const recipients = [];
+  const seen = new Set();
+  rows.slice(1).forEach((cells, rowOffset) => {
+    if (!cells.some((cell) => String(cell || '').trim())) return;
+    const cell = (key) => indexes[key] === undefined ? '' : String(cells[indexes[key]] || '').trim();
+    const recipient = {
+      salutation: cell('salutation'),
+      first_name: cell('first_name'),
+      last_name: cell('last_name'),
+      name: cell('name'),
+      email: cell('email')
+    };
+    if (!recipient.name) recipient.name = [recipient.first_name, recipient.last_name].filter(Boolean).join(' ');
+    const lineNumber = rowOffset + 2;
+    if (!recipient.email || recipient.email.length > 254 || !isMailAddress(recipient.email)) {
+      throw new Error(`Zeile ${lineNumber}: E-Mail-Adresse fehlt oder ist ungültig.`);
+    }
+    if (!recipient.name) throw new Error(`Zeile ${lineNumber}: Name fehlt.`);
+    if ([recipient.salutation, recipient.first_name, recipient.last_name, recipient.name].some((value) => value.length > 120 || /[\r\n]/.test(value))) {
+      throw new Error(`Zeile ${lineNumber}: Anrede oder Name ist zu lang oder enthält einen Zeilenumbruch.`);
+    }
+    const emailKey = recipient.email.toLowerCase();
+    if (seen.has(emailKey)) throw new Error(`Zeile ${lineNumber}: E-Mail-Adresse ist doppelt vorhanden.`);
+    seen.add(emailKey);
+    recipients.push(recipient);
+    if (recipients.length > MAX_MAIL_MERGE_RECIPIENTS) {
+      throw new Error(`Höchstens ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger pro Serienbrief.`);
+    }
+  });
+  if (!recipients.length) throw new Error('Die CSV-Datei enthält keine Empfänger.');
+  return recipients;
+}
+
+export function personalizeMailMergeTemplate(template, recipient) {
+  const fullName = recipient.name || [recipient.first_name, recipient.last_name].filter(Boolean).join(' ');
+  const values = {
+    '{{Anrede}}': recipient.salutation || '',
+    '{{Vorname}}': recipient.first_name || '',
+    '{{Nachname}}': recipient.last_name || '',
+    '{{Name}}': fullName || ''
+  };
+  return Object.entries(values).reduce((result, [token, value]) => result.split(token).join(value), String(template || ''));
+}
 const formatBytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 const formatDate = (value) => value ? new Date(value).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 
@@ -22,6 +124,34 @@ function signatureToPlain(source) {
 
 function statusText(status) {
   return ({ pending: 'Warteschlange', sending: 'Wird versendet', sent: 'Versendet', failed: 'Fehler' })[status] || status || '–';
+}
+
+function buildHistoryRows(history) {
+  const groups = new Map();
+  for (const item of history) {
+    const key = item.campaign_id || `single-${item.id}`;
+    if (!groups.has(key)) groups.set(key, { campaign: Boolean(item.campaign_id), items: [], first: item });
+    groups.get(key).items.push(item);
+  }
+  return [...groups.values()].slice(0, 20).map((group) => {
+    const item = group.first;
+    if (!group.campaign) {
+      const recipientCount = [...(item.to_addresses || []), ...(item.cc_addresses || []), ...(item.bcc_addresses || [])].length;
+      return `<tr><td>${esc(formatDate(item.created_at))}</td><td><strong>${esc(item.subject)}</strong><small>${recipientCount} Empfänger</small></td><td><span class="mail-status mail-status-${esc(item.status)}">${esc(statusText(item.status))}</span>${item.error ? `<small class="notice-error">${esc(item.error)}</small>` : ''}</td></tr>`;
+    }
+    const total = Number(item.campaign_size || group.items.length);
+    const counts = group.items.reduce((all, row) => { all[row.status] = (all[row.status] || 0) + 1; return all; }, {});
+    const sent = counts.sent || 0;
+    const failed = counts.failed || 0;
+    const active = (counts.pending || 0) + (counts.sending || 0);
+    const isPartial = group.items.length < total;
+    const status = active ? (counts.sending ? 'sending' : 'pending') : (failed ? 'failed' : (isPartial ? 'pending' : 'sent'));
+    const statusLabel = isPartial && !active && !failed ? 'Teilansicht' : statusText(status);
+    const details = [`${total} Empfänger`, `${sent} versendet`, `${active} offen`, `${failed} Fehler`].join(' · ');
+    const partial = isPartial ? ` · Statusauszug ${group.items.length}/${total}` : '';
+    const error = group.items.find((row) => row.error)?.error;
+    return `<tr><td>${esc(formatDate(item.created_at))}</td><td><strong>${esc(item.campaign_label || 'Serienbrief')}</strong><small>${esc(details + partial)}</small></td><td><span class="mail-status mail-status-${status}">${esc(statusLabel)}</span>${error ? `<small class="notice-error">${esc(error)}</small>` : ''}</td></tr>`;
+  }).join('');
 }
 
 export async function renderMailComposer(app, store, setNotice) {
@@ -46,11 +176,9 @@ export async function renderMailComposer(app, store, setNotice) {
   const usableProfiles = profiles.length ? profiles : [{ id: 'default', label: 'VfB Grötzingen', display_name: 'VfB Grötzingen', reply_to: MAIL_FROM }];
   const profileOptions = usableProfiles.map((profile) => `<option value="${esc(profile.id)}">${esc(profile.label || profile.display_name || 'Antwortprofil')} · Antworten an ${esc(profile.reply_to)}</option>`).join('');
   const signature = signatureToPlain(config?.event_signature_html ?? 'Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/');
+  const mailMergeSampleUrl = new URL('../templates/serienbrief-empfaenger-beispiel.csv', import.meta.url).href;
   const docOptions = documents.map((item) => `<label class="check mail-document-option"><input type="checkbox" data-mail-document="${esc(item.id)}"><span><strong>${esc(item.title)}</strong><small>${esc(item.file_name)} · ${(Number(item.file_size || 0) / 1024).toFixed(0)} KB</small></span></label>`).join('');
-  const historyRows = history.map((item) => {
-    const recipientCount = [...(item.to_addresses || []), ...(item.cc_addresses || []), ...(item.bcc_addresses || [])].length;
-    return `<tr><td>${esc(formatDate(item.created_at))}</td><td><strong>${esc(item.subject)}</strong><small>${recipientCount} Empfänger</small></td><td><span class="mail-status mail-status-${esc(item.status)}">${esc(statusText(item.status))}</span>${item.error ? `<small class="notice-error">${esc(item.error)}</small>` : ''}</td></tr>`;
-  }).join('');
+  const historyRows = buildHistoryRows(history);
 
   app.innerHTML = `<header class="page-head">
       <div><p class="eyebrow">Vereinskommunikation</p><h1>E-Mail versenden</h1><p class="muted">Verfasse eine Nachricht, prüfe die Empfänger und gib sie sicher in den Versand.</p></div>
@@ -62,12 +190,21 @@ export async function renderMailComposer(app, store, setNotice) {
       <section class="mail-compose-main">
         <div class="mail-panel">
           <div class="mail-panel-heading"><div><span class="mail-step">01</span><h2>Empfänger</h2></div><p>Adressen einzeln oder mit Komma bzw. Semikolon trennen.</p></div>
-          <div class="mail-recipient-grid">
-            <div class="field mail-recipient-wide"><label for="mc-to">An</label><textarea id="mc-to" class="input" rows="2" placeholder="mail@gmail.de, mail@web.de"></textarea><p class="hint">Direkt adressierte Empfänger.</p></div>
-            <div class="field"><label for="mc-cc">CC</label><textarea id="mc-cc" class="input" rows="2" placeholder="mail@gmx.de; mail@web.de"></textarea><p class="hint">Alle Empfänger sehen diese Kopien.</p></div>
-            <div class="field"><label for="mc-bcc">BCC (Blindkopie)</label><textarea id="mc-bcc" class="input" rows="2" placeholder="mail@gmail.de"></textarea><p class="hint">Adressen bleiben für andere Empfänger verborgen.</p></div>
+          <label class="check mail-series-toggle"><input type="checkbox" id="mc-series-toggle"><span><strong>Serienbrief aktivieren</strong><small>Jede Person erhält eine eigene, personalisierte E-Mail.</small></span></label>
+          <div id="mc-single-recipients">
+            <div class="mail-recipient-grid">
+              <div class="field mail-recipient-wide"><label for="mc-to">An</label><textarea id="mc-to" class="input" rows="2" placeholder="mail@gmail.de, mail@web.de"></textarea><p class="hint">Direkt adressierte Empfänger.</p></div>
+              <div class="field"><label for="mc-cc">CC</label><textarea id="mc-cc" class="input" rows="2" placeholder="mail@gmx.de; mail@web.de"></textarea><p class="hint">Alle Empfänger sehen diese Kopien.</p></div>
+              <div class="field"><label for="mc-bcc">BCC (Blindkopie)</label><textarea id="mc-bcc" class="input" rows="2" placeholder="mail@gmail.de"></textarea><p class="hint">Adressen bleiben für andere Empfänger verborgen.</p></div>
+            </div>
+            <p class="hint mail-address-examples">Beispiele: <code>mail@gmail.de</code> · <code>mail@gmail.de, mail@web.de</code> · <code>mail@gmail.de; mail@web.de</code></p>
           </div>
-          <p class="hint mail-address-examples">Beispiele: <code>mail@gmail.de</code> · <code>mail@gmail.de, mail@web.de</code> · <code>mail@gmail.de; mail@web.de</code></p>
+          <div id="mc-series-fields" class="mail-series-fields" hidden>
+            <div class="field"><label for="mc-series-csv">Empfängerliste als CSV</label><input id="mc-series-csv" class="input" type="file" accept=".csv,text/csv"><p class="hint">Spalten: Anrede, Vorname, Nachname, E-Mail-Adresse. Alternativ ist eine Spalte „Name“ möglich. Maximal ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger und 1 MB. <a href="${esc(mailMergeSampleUrl)}" download>Beispiel-CSV herunterladen</a>.</p></div>
+            <p id="mc-series-summary" class="mail-attachment-summary" role="status" aria-live="polite">Noch keine Empfängerliste geladen.</p>
+            <div id="mc-series-preview" class="mail-series-preview" hidden><strong>Vorschau für den ersten Eintrag</strong><p id="mc-series-preview-subject"></p><pre id="mc-series-preview-body"></pre></div>
+            <p class="hint">Platzhalter: <code>{{Anrede}}</code>, <code>{{Vorname}}</code>, <code>{{Nachname}}</code>, <code>{{Name}}</code>. CC/BCC sind im Serienbrief-Modus ausgeschaltet; Empfänger sehen einander nicht.</p>
+          </div>
         </div>
         <div class="mail-panel">
           <div class="mail-panel-heading"><div><span class="mail-step">02</span><h2>Nachricht</h2></div><p>Die globale Signatur wird vorab eingesetzt und kann hier bearbeitet werden.</p></div>
@@ -76,7 +213,7 @@ export async function renderMailComposer(app, store, setNotice) {
         </div>
         <div class="mail-panel mail-send-panel">
           <p class="msg" id="mc-msg" role="alert" aria-live="assertive"></p>
-          <p class="hint">Vor dem Versand werden alle Adressen geprüft. Empfängergrenze: ${MAX_RECIPIENTS} insgesamt.</p>
+          <p class="hint" id="mc-limit-hint">Vor dem Versand werden alle Adressen geprüft.</p>
           <button type="submit" class="btn btn-primary" id="mc-send">E-Mail in den Versand geben</button>
         </div>
       </section>
@@ -100,8 +237,8 @@ export async function renderMailComposer(app, store, setNotice) {
       </aside>
     </form>
     <section class="mail-history-section">
-      <div class="mail-history-heading"><div><p class="eyebrow">Letzte 20 Sendungen</p><h2>Versandverlauf</h2></div><button type="button" class="btn btn-small" id="mc-refresh-history">Aktualisieren</button></div>
-      ${historyRows ? `<div class="table-wrap"><table class="mail-history-table"><thead><tr><th>Erstellt</th><th>Nachricht</th><th>Status</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="empty">Noch keine Nachrichten versendet.</p>'}
+      <div class="mail-history-heading"><div><p class="eyebrow">Letzte 20 Sendungen oder Serienbriefe</p><h2>Versandverlauf</h2></div><button type="button" class="btn btn-small" id="mc-refresh-history">Aktualisieren</button></div>
+      ${historyRows ? `<div class="table-wrap"><table class="mail-history-table"><thead><tr><th>Erstellt</th><th>Nachricht / Serienbrief</th><th>Status</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="empty">Noch keine Nachrichten versendet.</p>'}
     </section>`;
 
   const form = app.querySelector('#mail-composer-form');
@@ -111,8 +248,18 @@ export async function renderMailComposer(app, store, setNotice) {
   const uploadList = app.querySelector('#mc-upload-list');
   const summary = app.querySelector('#mc-attachment-summary');
   const profileSelect = app.querySelector('#mc-profile');
+  const seriesToggle = app.querySelector('#mc-series-toggle');
+  const seriesFields = app.querySelector('#mc-series-fields');
+  const singleRecipients = app.querySelector('#mc-single-recipients');
+  const seriesFileInput = app.querySelector('#mc-series-csv');
+  const seriesSummary = app.querySelector('#mc-series-summary');
+  const seriesPreview = app.querySelector('#mc-series-preview');
   let uploadedFiles = [];
   let uploading = false;
+  let removingUpload = false;
+  let loadingSeries = false;
+  let submitting = false;
+  let seriesRecipients = [];
 
   const selectedDocuments = () => [...app.querySelectorAll('[data-mail-document]:checked')].map((input) => documents.find((doc) => doc.id === input.dataset.mailDocument)).filter(Boolean);
   const selectedUploads = () => uploadedFiles.filter((file) => file.selected);
@@ -120,15 +267,29 @@ export async function renderMailComposer(app, store, setNotice) {
     + selectedUploads().reduce((sum, item) => sum + Number(item.file_size || 0), 0);
   const totalAttachmentCount = () => selectedDocuments().length + selectedUploads().length;
   const setError = (text) => { message.textContent = text || ''; };
+  const updateSeriesPreview = () => {
+    if (!seriesRecipients.length) { seriesPreview.hidden = true; return; }
+    const first = seriesRecipients[0];
+    app.querySelector('#mc-series-preview-subject').textContent = personalizeMailMergeTemplate(app.querySelector('#mc-subject').value, first);
+    app.querySelector('#mc-series-preview-body').textContent = personalizeMailMergeTemplate(app.querySelector('#mc-body').value, first);
+    seriesPreview.hidden = false;
+  };
+  const setSubmitting = (active) => {
+    submitting = active;
+    form.setAttribute('aria-busy', active ? 'true' : 'false');
+    form.querySelectorAll('#mc-files, #mc-series-csv, #mc-series-toggle, #mc-profile, [data-mail-document], [data-upload-select], [data-upload-remove]')
+      .forEach((control) => { control.disabled = active; });
+    updateSummary();
+  };
   const updateSummary = () => {
     const count = totalAttachmentCount();
     const size = totalAttachmentBytes();
     summary.textContent = `${count} von ${MAX_ATTACHMENTS} Dateien · ${formatBytes(size)} von 5 MB`;
     summary.classList.toggle('is-error', count > MAX_ATTACHMENTS || size > MAX_ATTACHMENT_BYTES);
     app.querySelectorAll('[data-mail-document]').forEach((input) => {
-      input.disabled = !input.checked && count >= MAX_ATTACHMENTS;
+      input.disabled = submitting || (!input.checked && count >= MAX_ATTACHMENTS);
     });
-    sendButton.disabled = uploading;
+    sendButton.disabled = uploading || removingUpload || loadingSeries || submitting;
   };
   const updateProfilePreview = () => {
     const profile = usableProfiles.find((item) => item.id === profileSelect.value);
@@ -150,12 +311,15 @@ export async function renderMailComposer(app, store, setNotice) {
     }));
     uploadList.querySelectorAll('[data-upload-remove]').forEach((button) => button.addEventListener('click', async () => {
       button.disabled = true;
+      removingUpload = true;
+      updateSummary();
       try {
         await store.deleteMailComposerAttachment(button.dataset.uploadRemove);
         uploadedFiles = uploadedFiles.filter((item) => item.id !== button.dataset.uploadRemove);
         renderUploaded();
         updateSummary();
       } catch (error) { setError(error?.message || 'Datei konnte nicht entfernt werden.'); button.disabled = false; }
+      finally { removingUpload = false; updateSummary(); }
     }));
     updateSummary();
   };
@@ -171,6 +335,46 @@ export async function renderMailComposer(app, store, setNotice) {
   }));
   profileSelect.addEventListener('change', updateProfilePreview);
   updateProfilePreview();
+  seriesToggle.addEventListener('change', () => {
+    const active = seriesToggle.checked;
+    seriesFields.hidden = !active;
+    singleRecipients.hidden = active;
+    sendButton.textContent = active ? 'Serienbrief in den Versand geben' : 'E-Mail in den Versand geben';
+    app.querySelector('#mc-limit-hint').textContent = active
+      ? `Es werden bis zu ${MAX_MAIL_MERGE_RECIPIENTS} einzelne, personalisierte Nachrichten eingereiht.`
+      : `Vor dem Versand werden alle Adressen geprüft. Höchstens ${MAX_RECIPIENTS} Empfänger insgesamt.`;
+    updateSeriesPreview();
+  });
+  app.querySelector('#mc-subject').addEventListener('input', updateSeriesPreview);
+  app.querySelector('#mc-body').addEventListener('input', updateSeriesPreview);
+  seriesFileInput.addEventListener('change', async () => {
+    const file = seriesFileInput.files?.[0];
+    seriesFileInput.value = '';
+    if (!file) return;
+    if (file.size < 1 || file.size > MAX_MAIL_MERGE_CSV_BYTES) {
+      seriesRecipients = [];
+      seriesSummary.textContent = 'Die CSV-Datei ist leer oder größer als 1 MB.';
+      seriesPreview.hidden = true;
+      setError('Bitte eine CSV-Datei bis 1 MB auswählen.');
+      return;
+    }
+    loadingSeries = true;
+    updateSummary();
+    try {
+      seriesRecipients = parseMailMergeCsv(await file.text());
+      seriesSummary.textContent = `${seriesRecipients.length} Empfänger geladen. Jede Person erhält eine separate E-Mail.`;
+      setError('');
+      updateSeriesPreview();
+    } catch (error) {
+      seriesRecipients = [];
+      seriesSummary.textContent = 'Empfängerliste konnte nicht geladen werden.';
+      seriesPreview.hidden = true;
+      setError(error?.message || 'CSV-Datei konnte nicht gelesen werden.');
+    } finally {
+      loadingSeries = false;
+      updateSummary();
+    }
+  });
 
   fileInput.addEventListener('change', async () => {
     const files = [...(fileInput.files || [])];
@@ -196,35 +400,56 @@ export async function renderMailComposer(app, store, setNotice) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (submitting) return;
     setError('');
-    const to = parseMailRecipients(app.querySelector('#mc-to').value);
-    const cc = parseMailRecipients(app.querySelector('#mc-cc').value);
-    const bcc = parseMailRecipients(app.querySelector('#mc-bcc').value);
+    const seriesMode = seriesToggle.checked;
+    const to = seriesMode ? [] : parseMailRecipients(app.querySelector('#mc-to').value);
+    const cc = seriesMode ? [] : parseMailRecipients(app.querySelector('#mc-cc').value);
+    const bcc = seriesMode ? [] : parseMailRecipients(app.querySelector('#mc-bcc').value);
     const all = [...to, ...cc, ...bcc];
-    if (!all.length) return setError('Bitte mindestens eine gültige Empfängeradresse in An, CC oder BCC eingeben.');
-    if (all.some((address) => !isMailAddress(address))) return setError('Mindestens eine E-Mail-Adresse ist ungültig. Trenne Adressen mit Komma oder Semikolon.');
-    if (all.length > MAX_RECIPIENTS) return setError(`Es sind höchstens ${MAX_RECIPIENTS} Empfänger pro Nachricht zulässig.`);
-    if (new Set(all.map((address) => address.toLowerCase())).size !== all.length) return setError('Eine E-Mail-Adresse darf nur einmal über An, CC oder BCC eingetragen werden.');
+    if (seriesMode) {
+      if (!seriesRecipients.length) return setError('Bitte eine gültige CSV-Empfängerliste laden.');
+    } else {
+      if (!all.length) return setError('Bitte mindestens eine gültige Empfängeradresse in An, CC oder BCC eingeben.');
+      if (all.some((address) => !isMailAddress(address))) return setError('Mindestens eine E-Mail-Adresse ist ungültig. Trenne Adressen mit Komma oder Semikolon.');
+      if (all.length > MAX_RECIPIENTS) return setError(`Es sind höchstens ${MAX_RECIPIENTS} Empfänger pro Nachricht zulässig.`);
+      if (new Set(all.map((address) => address.toLowerCase())).size !== all.length) return setError('Eine E-Mail-Adresse darf nur einmal über An, CC oder BCC eingetragen werden.');
+    }
     const subject = app.querySelector('#mc-subject').value.trim();
     const bodyText = app.querySelector('#mc-body').value.trim();
     if (!subject || subject.length > 200 || /[\r\n]/.test(subject)) return setError('Bitte einen gültigen Betreff eingeben (maximal 200 Zeichen).');
     if (!bodyText || bodyText.length > 20000) return setError('Bitte einen Nachrichtentext eingeben (maximal 20.000 Zeichen).');
     if (uploading) return setError('Bitte warten, bis die Anhänge hochgeladen wurden.');
+    if (removingUpload) return setError('Bitte warten, bis der Anhang entfernt wurde.');
     if (totalAttachmentCount() > MAX_ATTACHMENTS || totalAttachmentBytes() > MAX_ATTACHMENT_BYTES) return setError('Bitte die Anhangsgrenze von fünf Dateien und 5 MB einhalten.');
     sendButton.disabled = true;
     sendButton.textContent = 'Wird eingereiht …';
     try {
-      await store.queueComposerMail({
-        to, cc, bcc, profileId: profileSelect.value, subject, bodyText,
-        documentIds: selectedDocuments().map((item) => item.id),
-        uploadIds: selectedUploads().map((item) => item.id)
-      });
-      setNotice('ok', 'Die Nachricht wurde sicher in die Versandwarteschlange gestellt.');
+      const documentIds = selectedDocuments().map((item) => item.id);
+      const uploadIds = selectedUploads().map((item) => item.id);
+      if (seriesMode) {
+        if (!window.confirm(`Es werden ${seriesRecipients.length} einzelne E-Mails versendet. Jede Person sieht nur die eigene Adresse. Fortfahren?`)) {
+          sendButton.disabled = false;
+          sendButton.textContent = 'Serienbrief in den Versand geben';
+          return;
+        }
+        setSubmitting(true);
+        await store.queueComposerSeriesMail({
+          recipients: seriesRecipients, profileId: profileSelect.value, subjectTemplate: subject, bodyTemplate: bodyText,
+          documentIds, uploadIds
+        });
+        setNotice('ok', `Der Serienbrief mit ${seriesRecipients.length} persönlichen Nachrichten wurde in die Versandwarteschlange gestellt.`);
+      } else {
+        setSubmitting(true);
+        await store.queueComposerMail({ to, cc, bcc, profileId: profileSelect.value, subject, bodyText, documentIds, uploadIds });
+        setNotice('ok', 'Die Nachricht wurde sicher in die Versandwarteschlange gestellt.');
+      }
       await renderMailComposer(app, store, setNotice);
     } catch (error) {
+      setSubmitting(false);
       setError(error?.message || 'Die Nachricht konnte nicht eingereiht werden.');
       sendButton.disabled = false;
-      sendButton.textContent = 'E-Mail in den Versand geben';
+      sendButton.textContent = seriesToggle.checked ? 'Serienbrief in den Versand geben' : 'E-Mail in den Versand geben';
     }
   });
   app.querySelector('#mc-refresh-history').addEventListener('click', () => renderMailComposer(app, store, setNotice));

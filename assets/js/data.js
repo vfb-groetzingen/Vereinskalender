@@ -474,7 +474,7 @@ export class SupabaseStore {
 
   async getMailComposerHistory() {
     if (!this.isEditor()) throw { code: '42501', message: 'Keine Berechtigung.' };
-    return this._req('/rest/v1/mail_composer_outbox?select=id,subject,to_addresses,cc_addresses,bcc_addresses,status,created_at,sent_at,error&order=created_at.desc&limit=20');
+    return this._req('/rest/v1/mail_composer_outbox?select=id,campaign_id,campaign_size,campaign_label,subject,to_addresses,cc_addresses,bcc_addresses,status,created_at,sent_at,error&order=created_at.desc&limit=1000');
   }
   async queueComposerMail({ to, cc, bcc, profileId, subject, bodyText, documentIds = [], uploadIds = [] }) {
     if (!this.isEditor()) throw { code: '42501', message: 'Keine Berechtigung.' };
@@ -482,6 +482,16 @@ export class SupabaseStore {
       method: 'POST', body: {
         p_to_addresses: to, p_cc_addresses: cc, p_bcc_addresses: bcc,
         p_profile_id: profileId, p_subject: subject, p_body_text: bodyText,
+        p_document_ids: documentIds, p_upload_ids: uploadIds
+      }
+    });
+  }
+  async queueComposerSeriesMail({ recipients, profileId, subjectTemplate, bodyTemplate, documentIds = [], uploadIds = [] }) {
+    if (!this.isEditor()) throw { code: '42501', message: 'Keine Berechtigung.' };
+    return this._req('/rest/v1/rpc/queue_mail_composer_series', {
+      method: 'POST', body: {
+        p_recipients: recipients, p_profile_id: profileId,
+        p_subject_template: subjectTemplate, p_body_template: bodyTemplate,
         p_document_ids: documentIds, p_upload_ids: uploadIds
       }
     });
