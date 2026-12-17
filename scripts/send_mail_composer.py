@@ -104,6 +104,14 @@ def validate_attachment_metadata(item, kind):
 def load_attachments(item):
     document_ids = item.get("document_ids") or []
     upload_ids = item.get("upload_ids") or []
+    campaign_id = str(item.get("campaign_id") or "")
+    if campaign_id:
+        if not UUID_RE.fullmatch(campaign_id):
+            raise RuntimeError("Ungültige Serienbrief-ID.")
+        campaign = api("GET", f"mail_composer_campaigns?select=upload_ids&id=eq.{quote(campaign_id, safe='-')}&limit=1") or []
+        if len(campaign) != 1:
+            raise RuntimeError("Serienbrief-Anhänge sind nicht mehr verfügbar.")
+        upload_ids = campaign[0].get("upload_ids") or []
     if not isinstance(document_ids, list) or not isinstance(upload_ids, list):
         raise RuntimeError("Ungültige Anhangsauswahl in der Warteschlange.")
     all_ids = document_ids + upload_ids
@@ -120,8 +128,11 @@ def load_attachments(item):
         metadata.extend(validate_attachment_metadata(doc, "document") for doc in docs)
     if upload_ids:
         filter_ids = ",".join(upload_ids)
-        mail_id = quote(str(item.get("id") or ""), safe="-")
-        uploads = api("GET", f"mail_composer_uploads?select=id,created_by,file_name,storage_path,mime_type,file_size,queued_mail_id&id=in.({filter_ids})&queued_mail_id=eq.{mail_id}") or []
+        if campaign_id:
+            uploads = api("GET", f"mail_composer_uploads?select=id,created_by,file_name,storage_path,mime_type,file_size,queued_campaign_id&id=in.({filter_ids})&queued_campaign_id=eq.{quote(campaign_id, safe='-')}") or []
+        else:
+            mail_id = quote(str(item.get("id") or ""), safe="-")
+            uploads = api("GET", f"mail_composer_uploads?select=id,created_by,file_name,storage_path,mime_type,file_size,queued_mail_id&id=in.({filter_ids})&queued_mail_id=eq.{mail_id}") or []
         if len(uploads) != len(upload_ids) or {str(row.get("id")) for row in uploads} != set(upload_ids):
             raise RuntimeError("Ein eigener Dateianhang ist nicht mehr für diese Nachricht verfügbar.")
         metadata.extend(validate_attachment_metadata(upload, "upload") for upload in uploads)
@@ -146,6 +157,8 @@ def build_message(item, attachments=None):
     to_addresses = item.get("to_addresses") or []
     cc_addresses = item.get("cc_addresses") or []
     bcc_addresses = item.get("bcc_addresses") or []
+    if item.get("campaign_id") and (len(to_addresses) != 1 or cc_addresses or bcc_addresses):
+        raise RuntimeError("Eine Serienbrief-Mail muss genau eine einzelne Empfängeradresse haben.")
     all_recipients = to_addresses + cc_addresses + bcc_addresses
     if not isinstance(all_recipients, list) or not all_recipients or len(all_recipients) > MAX_RECIPIENTS:
         raise RuntimeError("Ungültige Empfängerauswahl.")
@@ -247,6 +260,17 @@ def cleanup_expired_uploads():
 
 
 def cleanup_sent_uploads(item):
+    campaign_id = str(item.get("campaign_id") or "")
+    if campaign_id:
+        if not UUID_RE.fullmatch(campaign_id):
+            return
+        active = api("GET", f"mail_composer_outbox?select=id&campaign_id=eq.{quote(campaign_id, safe='-')}&status=in.(pending,sending)&limit=1") or []
+        if active:
+            return
+        uploads = api("GET", f"mail_composer_uploads?select=id,storage_path&queued_campaign_id=eq.{quote(campaign_id, safe='-')}&limit=10") or []
+        if uploads:
+            cleanup_upload_rows(uploads)
+        return
     ids = item.get("upload_ids") or []
     if not ids:
         return
@@ -255,6 +279,13 @@ def cleanup_sent_uploads(item):
     rows = api("GET", f"mail_composer_uploads?select=id,storage_path&id=in.({filter_ids})&queued_mail_id=eq.{mail_id}") or []
     if rows:
         cleanup_upload_rows(rows)
+
+
+def best_effort_cleanup_uploads(item):
+    try:
+        cleanup_sent_uploads(item)
+    except Exception as exc:
+        print(f"Aufräumen von Composer-Anhängen fehlgeschlagen: {item.get('id')}: {exc}", file=sys.stderr)
 
 
 def recover_stale_claims():
@@ -279,7 +310,7 @@ def process():
     smtp = smtp_connect()
     try:
         while True:
-            batch = claim_outbox(25)
+            batch = claim_outbox(20)
             if not batch:
                 break
             for item in batch:
@@ -295,10 +326,11 @@ def process():
                             details.append(f"{address} ({code}): {response}")
                         raise RefusedRecipients("SMTP hat Empfänger abgelehnt; bereits angenommene Empfänger wurden nicht erneut versendet: " + "; ".join(details))
                     update_outbox(item["id"], "sent")
-                    cleanup_sent_uploads(item)
+                    best_effort_cleanup_uploads(item)
                     print(f"Composer-Mail vom SMTP-Server angenommen: {item['id']}")
                 except RefusedRecipients as exc:
                     update_outbox(item["id"], "failed", str(exc))
+                    best_effort_cleanup_uploads(item)
                     print(f"Composer-Mail teilweise abgelehnt: {item.get('id')}", file=sys.stderr)
                 except Exception as exc:
                     error = str(exc)[:1000]
@@ -310,7 +342,9 @@ def process():
                         print(f"Composer-Mail fehlgeschlagen; neuer Versuch ab {retry_at.isoformat()}: {item.get('id')}: {error}", file=sys.stderr)
                     else:
                         update_outbox(item["id"], "failed", error)
+                        best_effort_cleanup_uploads(item)
                         print(f"Composer-Mail nach fünf Versuchen endgültig fehlgeschlagen: {item.get('id')}: {error}", file=sys.stderr)
+            break
     finally:
         try:
             smtp.quit()
