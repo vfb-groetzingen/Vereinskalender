@@ -429,6 +429,13 @@ textarea.input { resize: vertical; }
 .template-editor { margin: .65rem 0; padding: .75rem; border: 1px solid var(--border); border-radius: var(--radius); }
 .template-editor summary { cursor: pointer; font-weight: 700; }
 .template-editor .field { margin-top: .65rem; }
+.mail-template-toolbar { border-radius: 8px 8px 0 0; }
+.mail-template-editor { min-height: 170px; max-height: 360px; overflow: auto; white-space: normal; }
+.mail-template-editor:focus { outline: 3px solid var(--focus); outline-offset: 1px; }
+.template-preview-body { margin-top: .45rem; overflow-wrap: anywhere; }
+.template-preview-body > :first-child { margin-top: 0; }
+.template-preview-body > :last-child { margin-bottom: 0; }
+.template-preview-body ul, .template-preview-body ol { padding-left: 1.4rem; }
 .template-preview { padding: .7rem; background: #f5f7fa; border-left: 3px solid var(--primary); overflow-wrap: anywhere; }
 .template-preview p { margin: .35rem 0; }
 .template-preview pre { margin: .4rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
