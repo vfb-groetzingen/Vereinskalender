@@ -554,18 +554,58 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
     });
   });
   updateResourceSelection();
+  const editor = q('#ae-body');
+  const toolbar = dialog.querySelector('.annual-editor-toolbar');
+  let savedEditorRange = null;
+  const rememberEditorSelection = () => {
+    const selection = window.getSelection();
+    if (selection?.rangeCount && editor.contains(selection.anchorNode) && editor.contains(selection.focusNode)) {
+      savedEditorRange = selection.getRangeAt(0).cloneRange();
+    }
+  };
+  const restoreEditorSelection = () => {
+    editor.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    if (savedEditorRange && editor.contains(savedEditorRange.startContainer) && editor.contains(savedEditorRange.endContainer)) {
+      selection.addRange(savedEditorRange);
+      return;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection.addRange(range);
+  };
+  editor.addEventListener('keyup', rememberEditorSelection);
+  editor.addEventListener('mouseup', rememberEditorSelection);
+  editor.addEventListener('input', rememberEditorSelection);
+  editor.addEventListener('blur', rememberEditorSelection);
+  toolbar.addEventListener('mousedown', (event) => {
+    if (event.target.closest('button')) {
+      rememberEditorSelection();
+      event.preventDefault();
+    }
+  });
   dialog.querySelectorAll('[data-command]').forEach((button) => button.onclick = () => {
-    q('#ae-body').focus(); document.execCommand(button.dataset.command, false, null);
+    restoreEditorSelection();
+    document.execCommand(button.dataset.command, false, null);
+    rememberEditorSelection();
   });
   q('#ae-add-link').onclick = () => {
     const url = prompt('Webadresse des Links (https://...)');
-    if (url && /^(https?:|mailto:)/i.test(url)) { q('#ae-body').focus(); document.execCommand('createLink', false, url); }
+    if (url && /^(https?:|mailto:)/i.test(url.trim())) {
+      restoreEditorSelection();
+      document.execCommand('createLink', false, url.trim());
+      rememberEditorSelection();
+    }
   };
   q('#ae-add-image').onclick = () => q('#ae-image-file').click();
   q('#ae-add-file').onclick = () => q('#ae-attach-file').click();
   q('#ae-insert-signature').onclick = () => {
-    if (bodyIncludesSignature(q('#ae-body').innerHTML, defaultSignature)) { msg('Die Standardsignatur ist bereits im Nachrichtentext enthalten.'); return; }
-    q('#ae-body').insertAdjacentHTML('beforeend', safeHtml(defaultSignature));
+    if (bodyIncludesSignature(editor.innerHTML, defaultSignature)) { msg('Die Standardsignatur ist bereits im Nachrichtentext enthalten.'); return; }
+    restoreEditorSelection();
+    document.execCommand('insertHTML', false, `<br><br>${safeHtml(defaultSignature)}`);
+    rememberEditorSelection();
     msg('');
   };
   q('#ae-image-file').onchange = async (e) => { if (e.target.files[0]) await addAsset(e.target.files[0], true); e.target.value = ''; };
@@ -588,7 +628,9 @@ function openEventForm(app, store, setNotice, event, initialDate = null, reminde
       updateAssets();
       if (inline) {
         const image = document.createElement('img'); image.src = `cid:${asset.cid}`; image.alt = prepared.name; image.dataset.inlineCid = asset.cid; image.className = 'annual-inline-image';
-        q('#ae-body').append(image);
+        restoreEditorSelection();
+        document.execCommand('insertHTML', false, image.outerHTML);
+        rememberEditorSelection();
       }
     } catch (error) { msg(error.message || 'Datei konnte nicht verarbeitet werden.'); }
   }
