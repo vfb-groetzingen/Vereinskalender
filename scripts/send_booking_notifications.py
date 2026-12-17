@@ -13,7 +13,7 @@ import sys
 from email.message import EmailMessage
 from email.utils import formataddr
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,8 @@ TZ = ZoneInfo("Europe/Berlin")
 FROM_EMAIL = "vfb-app@vfb-groetzingen.de"
 FROM_FALLBACK_NAME = "VfB Grötzingen"
 DEFAULT_SIGNATURE = "Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/"
+DEFAULT_SIGNATURE_HTML = '<p>Mit freundlichen Grüßen<br>VfB Grötzingen</p><p>Internet: <a href="http://www.vfb-groetzingen.de/">http://www.vfb-groetzingen.de/</a></p>'
+RICH_TEMPLATE_PREFIX = "<!--vfb-mail-template-html-v1-->"
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 MAX_BOOKING_ATTACHMENTS = 5
 DOCUMENT_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89ab][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
@@ -174,6 +176,97 @@ def html_to_text(source):
     return "\n".join(line.strip() for line in "".join(parser.parts).replace("\r", "").split("\n")).strip()
 
 
+class SafeEmailHTML(HTMLParser):
+    ALLOWED = {"p", "br", "b", "strong", "i", "em", "u", "ul", "ol", "li", "a", "blockquote", "h2", "h3"}
+    BLOCKED = {"script", "style", "iframe", "object", "svg", "math"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.stack = []
+        self.suppress = 0
+
+    def handle_starttag(self, tag, attrs):
+        if self.suppress:
+            if tag in self.BLOCKED:
+                self.suppress += 1
+            return
+        if tag in self.BLOCKED:
+            self.suppress = 1
+            return
+        if tag not in self.ALLOWED:
+            return
+        if tag == "br":
+            self.parts.append("<br>")
+            return
+        if tag == "a":
+            href = next((value or "" for name, value in attrs if name.lower() == "href"), "").strip()
+            parsed = urlsplit(href)
+            if parsed.scheme.lower() in {"http", "https"} and parsed.netloc and not any(char.isspace() for char in href):
+                self.parts.append(f'<a href="{html.escape(href, quote=True)}" rel="noopener noreferrer">')
+            elif parsed.scheme.lower() == "mailto" and parsed.path and not any(char.isspace() for char in href):
+                self.parts.append(f'<a href="{html.escape(href, quote=True)}" rel="noopener noreferrer">')
+            else:
+                self.parts.append("<a>")
+        else:
+            self.parts.append(f"<{tag}>")
+        self.stack.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in self.stack and tag != "br":
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if self.suppress:
+            if tag in self.BLOCKED:
+                self.suppress -= 1
+            return
+        if tag not in self.stack:
+            return
+        while self.stack:
+            opened = self.stack.pop()
+            self.parts.append(f"</{opened}>")
+            if opened == tag:
+                break
+
+    def handle_data(self, data):
+        if not self.suppress:
+            self.parts.append(html.escape(data, quote=False))
+
+    def handle_entityref(self, name):
+        if not self.suppress:
+            self.parts.append(html.escape(f"&{name};", quote=False))
+
+    def handle_charref(self, name):
+        if not self.suppress:
+            self.parts.append(html.escape(f"&#{name};", quote=False))
+
+    def handle_comment(self, data):
+        return
+
+
+def sanitize_email_html(source):
+    parser = SafeEmailHTML()
+    parser.feed(str(source or ""))
+    parser.close()
+    while parser.stack:
+        parser.parts.append(f"</{parser.stack.pop()}>")
+    return "".join(parser.parts)
+
+
+def render_rich_template(source, values, signature_html):
+    safe_template = sanitize_email_html(source)
+    safe_template = re.sub(r"<p>\s*\{\{signature\}\}\s*</p>", "{{signature}}", safe_template, flags=re.IGNORECASE)
+    def replace(match):
+        key = match.group(1)
+        if key == "signature":
+            return signature_html
+        value = values.get(key)
+        return html.escape(str(value), quote=False) if value is not None else match.group(0)
+    return re.sub(r"\{\{([a-z_]+)\}\}", replace, safe_template)
+
+
 def format_date(value):
     if not value:
         return ""
@@ -217,8 +310,8 @@ def config_values():
             "body": str(value.get("body") or defaults["body"]),
             "enabled": value.get("enabled", True) is not False,
         }
-    signature = html_to_text(config.get("event_signature_html") or "") or DEFAULT_SIGNATURE
-    return name, reply_to, normalized, signature
+    signature_html = sanitize_email_html(config.get("event_signature_html") or "") or sanitize_email_html(DEFAULT_SIGNATURE_HTML)
+    return name, reply_to, normalized, signature_html
 
 
 def booking_values(payload, signature):
@@ -270,20 +363,29 @@ def build_message(item, config, attachments=None):
     recipient = str(item.get("recipient") or "").strip()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", recipient):
         raise RuntimeError("Ungültige Empfängeradresse in der Warteschlange.")
-    values = booking_values(item.get("payload") or {}, signature)
+    signature_html = sanitize_email_html(str(signature or ""))
+    signature_plain = html_to_text(signature_html) or DEFAULT_SIGNATURE
+    values = booking_values(item.get("payload") or {}, signature_plain)
     subject = render_template(templates[kind]["subject"], values).strip()
-    body = render_template(templates[kind]["body"], values).strip()
+    body_template = templates[kind]["body"]
+    if body_template.startswith(RICH_TEMPLATE_PREFIX):
+        body_html_fragment = render_rich_template(body_template[len(RICH_TEMPLATE_PREFIX):], values, signature_html)
+        body_plain = html_to_text(body_html_fragment).strip()
+        body_html = body_html_fragment
+    else:
+        body_plain = render_template(body_template, values).strip()
+        body_html = f"<pre style=\"font-family:Arial,sans-serif;white-space:pre-wrap\">{html.escape(body_plain)}</pre>"
     if not subject or "\r" in subject or "\n" in subject:
         raise RuntimeError("Ungültige Betreffzeile in der E-Mail-Vorlage.")
-    if not body:
+    if not body_plain:
         raise RuntimeError("Die E-Mail-Vorlage enthält keinen Nachrichtentext.")
     message = EmailMessage(policy=email.policy.SMTP)
     message["From"] = formataddr((display_name, FROM_EMAIL))
     message["Reply-To"] = reply_to
     message["To"] = recipient
     message["Subject"] = subject
-    message.set_content(body)
-    message.add_alternative(f"<html><body><pre style=\"font-family:Arial,sans-serif;white-space:pre-wrap\">{html.escape(body)}</pre></body></html>", subtype="html")
+    message.set_content(body_plain)
+    message.add_alternative(f"<html><body style=\"font-family:Arial,sans-serif\">{body_html}</body></html>", subtype="html")
     if kind == "confirmation":
         attachments = attachments or []
         if len(attachments) > MAX_BOOKING_ATTACHMENTS:
