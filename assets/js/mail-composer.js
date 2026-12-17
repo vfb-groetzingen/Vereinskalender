@@ -5,6 +5,8 @@ export const MAX_MAIL_MERGE_RECIPIENTS = 100;
 const MAX_MAIL_MERGE_FILE_BYTES = 1024 * 1024;
 const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const MAIL_FROM = 'vfb-app@vfb-groetzingen.de';
+const RICH_MAIL_BODY_PREFIX = '<!--vfb-mail-html-v1-->';
+const INLINE_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -150,14 +152,135 @@ export function personalizeMailMergeTemplate(template, recipient) {
 const formatBytes = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 const formatDate = (value) => value ? new Date(value).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 
-function signatureToPlain(source) {
-  const element = document.createElement('div');
-  element.innerHTML = String(source || '')
-    .replace(/<\s*br\s*\/?\s*>/gi, '\n')
-    .replace(/<\/(?:p|div|li|h[1-6])\s*>/gi, '\n\n');
-  return (element.textContent || '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+function safeMailLink(value) {
+  const href = String(value || '').trim();
+  if (!/^(?:https?:\/\/|mailto:)/i.test(href) || /[\u0000-\u0020]/.test(href)) return '';
+  try {
+    const parsed = new URL(href);
+    return ['http:', 'https:', 'mailto:'].includes(parsed.protocol) ? parsed.href : '';
+  } catch { return ''; }
 }
 
+function sanitizeMailComposerHtml(source) {
+  const input = document.createElement('template');
+  input.innerHTML = String(source || '');
+  const allowed = new Set(['p', 'div', 'br', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'a', 'img']);
+  const blocked = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'template']);
+  const copy = (node) => {
+    if (node.nodeType === 3) return document.createTextNode(node.nodeValue || '');
+    if (node.nodeType !== 1) return document.createDocumentFragment();
+    const tag = node.tagName.toLowerCase();
+    if (blocked.has(tag)) return document.createDocumentFragment();
+    if (!allowed.has(tag)) {
+      const fragment = document.createDocumentFragment();
+      [...node.childNodes].forEach((child) => fragment.append(copy(child)));
+      return fragment;
+    }
+    if (tag === 'img') {
+      const sourceValue = node.getAttribute('src') || '';
+      const match = sourceValue.match(/^cid:([0-9a-f-]{36})$/i);
+      if (!match) return node.getAttribute('alt') ? document.createTextNode(node.getAttribute('alt')) : document.createDocumentFragment();
+      const image = document.createElement('img');
+      image.setAttribute('src', `cid:${match[1]}`);
+      if (node.getAttribute('alt')) image.setAttribute('alt', node.getAttribute('alt').slice(0, 200));
+      return image;
+    }
+    const clean = document.createElement(tag);
+    if (tag === 'a') {
+      const href = safeMailLink(node.getAttribute('href'));
+      if (href) clean.setAttribute('href', href);
+    }
+    [...node.childNodes].forEach((child) => clean.append(copy(child)));
+    return clean;
+  };
+  const output = document.createElement('div');
+  [...input.content.childNodes].forEach((child) => output.append(copy(child)));
+  return output.innerHTML;
+}
+
+function mailHtmlPlainText(source) {
+  const clean = document.createElement('template');
+  clean.innerHTML = sanitizeMailComposerHtml(source);
+  return (clean.content.textContent || '').replace(/\u00a0/g, ' ').trim();
+}
+
+function mailEditorHtml(editor) {
+  const clone = editor.cloneNode(true);
+  clone.querySelectorAll('img[data-inline-id]').forEach((image) => {
+    const id = image.getAttribute('data-inline-id') || '';
+    if (/^[0-9a-f-]{36}$/i.test(id)) image.setAttribute('src', `cid:${id}`);
+    image.removeAttribute('data-inline-id');
+  });
+  return sanitizeMailComposerHtml(clone.innerHTML);
+}
+
+function mailPreviewHtml(source, imageUrls) {
+  const template = document.createElement('template');
+  template.innerHTML = sanitizeMailComposerHtml(source);
+  template.content.querySelectorAll('img[src^="cid:"]').forEach((image) => {
+    const id = image.getAttribute('src').slice(4);
+    const previewUrl = imageUrls.get(id);
+    if (previewUrl) image.setAttribute('src', previewUrl);
+    else image.remove();
+  });
+  const output = document.createElement('div');
+  output.append(template.content);
+  return output.innerHTML;
+}
+
+function inlineMailImageIds(source) {
+  const clean = document.createElement('template');
+  clean.innerHTML = sanitizeMailComposerHtml(source);
+  return [...clean.content.querySelectorAll('img[src^="cid:"]')]
+    .map((image) => image.getAttribute('src').slice(4));
+}
+
+function signatureToRichHtml(source) {
+  const value = String(source || '');
+  const isMarkup = /<\/?(?:p|div|br|strong|b|em|i|u|a|ul|ol|li)\b/i.test(value);
+  const markup = isMarkup ? value : `<p>${esc(value).replace(/\r\n|\r|\n/g, '<br>')}</p>`;
+  return sanitizeMailComposerHtml(markup);
+}
+
+function restoreMailEditorCaret(editor, savedRange) {
+  editor.focus();
+  const selection = window.getSelection();
+  if (!selection) return;
+  if (savedRange && editor.contains(savedRange.commonAncestorContainer)) {
+    selection.removeAllRanges();
+    selection.addRange(savedRange);
+  } else {
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+}
+
+function insertMailHtmlAtCaret(editor, markup, savedRange) {
+  restoreMailEditorCaret(editor, savedRange);
+  document.execCommand('insertHTML', false, sanitizeMailComposerHtml(markup));
+  editor.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function insertMailImageAtCaret(editor, imageId, alt, previewUrl, savedRange) {
+  restoreMailEditorCaret(editor, savedRange);
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const image = document.createElement('img');
+  image.setAttribute('src', previewUrl);
+  image.setAttribute('data-inline-id', imageId);
+  image.setAttribute('alt', String(alt || '').slice(0, 200));
+  range.insertNode(image);
+  range.setStartAfter(image);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  editor.dispatchEvent(new Event('input', { bubbles: true }));
+}
 function statusText(status) {
   return ({ pending: 'Warteschlange', sending: 'Wird versendet', sent: 'Versendet', failed: 'Fehler' })[status] || status || '–';
 }
@@ -211,7 +334,7 @@ export async function renderMailComposer(app, store, setNotice) {
     : [{ id: 'default', label: 'VfB Grötzingen', display_name: 'VfB Grötzingen', reply_to: MAIL_FROM }];
   const usableProfiles = profiles.length ? profiles : [{ id: 'default', label: 'VfB Grötzingen', display_name: 'VfB Grötzingen', reply_to: MAIL_FROM }];
   const profileOptions = usableProfiles.map((profile) => `<option value="${esc(profile.id)}">${esc(profile.label || profile.display_name || 'Antwortprofil')} · Antworten an ${esc(profile.reply_to)}</option>`).join('');
-  const signature = signatureToPlain(config?.event_signature_html ?? 'Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/');
+  const signatureHtml = signatureToRichHtml(config?.event_signature_html ?? 'Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/');
   const mailMergeSampleCsvUrl = new URL('../templates/serienbrief-empfaenger-beispiel.csv', import.meta.url).href;
   const mailMergeSampleXlsxUrl = new URL('../templates/serienbrief-empfaenger-beispiel.xlsx', import.meta.url).href;
   const docOptions = documents.map((item) => `<label class="check mail-document-option"><input type="checkbox" data-mail-document="${esc(item.id)}"><span><strong>${esc(item.title)}</strong><small>${esc(item.file_name)} · ${(Number(item.file_size || 0) / 1024).toFixed(0)} KB</small></span></label>`).join('');
@@ -239,14 +362,31 @@ export async function renderMailComposer(app, store, setNotice) {
           <div id="mc-series-fields" class="mail-series-fields" hidden>
             <div class="field"><label for="mc-series-csv">Empfängerliste als CSV oder Excel</label><input id="mc-series-csv" class="input" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p class="hint">Spalten: Anrede, Vorname, Nachname, E-Mail-Adresse. Alternativ ist eine Spalte „Name“ möglich. Bei Excel werden das erste Tabellenblatt und die erste Zeile als Kopfzeile verwendet. Maximal ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger und 1 MB. Beispiele: <a href="${esc(mailMergeSampleCsvUrl)}" download>CSV</a> · <a href="${esc(mailMergeSampleXlsxUrl)}" download>Excel</a>.</p></div>
             <p id="mc-series-summary" class="mail-attachment-summary" role="status" aria-live="polite">Noch keine Empfängerliste geladen.</p>
-            <div id="mc-series-preview" class="mail-series-preview" hidden><strong>Vorschau für den ersten Eintrag</strong><p id="mc-series-preview-subject"></p><pre id="mc-series-preview-body"></pre></div>
+            <div id="mc-series-preview" class="mail-series-preview" hidden><strong>Vorschau für den ersten Eintrag</strong><p id="mc-series-preview-subject"></p><div id="mc-series-preview-body" class="mail-series-preview-body"></div></div>
             <p class="hint">Platzhalter: <code>{{Anrede}}</code>, <code>{{Vorname}}</code>, <code>{{Nachname}}</code>, <code>{{Name}}</code>. CC/BCC sind im Serienbrief-Modus ausgeschaltet; Empfänger sehen einander nicht.</p>
           </div>
         </div>
         <div class="mail-panel">
           <div class="mail-panel-heading"><div><span class="mail-step">02</span><h2>Nachricht</h2></div><p>Die globale Signatur wird vorab eingesetzt und kann hier bearbeitet werden.</p></div>
           <div class="field"><label for="mc-subject">Betreff</label><input id="mc-subject" class="input" maxlength="200" placeholder="Betreff der Nachricht" required></div>
-          <div class="field"><label for="mc-body">Nachricht und Signatur</label><textarea id="mc-body" class="input mail-body-input" rows="14" maxlength="20000" required>${esc(signature)}</textarea><p class="hint">Der Text wird mit Absätzen und Zeilenumbrüchen versendet.</p></div>
+          <div class="field"><label id="mc-body-label">Nachricht und Signatur</label>
+            <div class="mail-rich-toolbar" role="toolbar" aria-label="Nachricht formatieren">
+              <button type="button" class="mail-editor-tool" data-rich-command="bold" aria-label="Fett" title="Fett"><strong>B</strong></button>
+              <button type="button" class="mail-editor-tool" data-rich-command="italic" aria-label="Kursiv" title="Kursiv"><em>I</em></button>
+              <button type="button" class="mail-editor-tool" data-rich-command="underline" aria-label="Unterstrichen" title="Unterstrichen"><u>U</u></button>
+              <span class="mail-editor-divider" aria-hidden="true"></span>
+              <button type="button" class="mail-editor-tool" data-rich-command="insertUnorderedList" aria-label="Aufzählung" title="Aufzählung">• Liste</button>
+              <button type="button" class="mail-editor-tool" data-rich-command="insertOrderedList" aria-label="Nummerierung" title="Nummerierung">1. Liste</button>
+              <span class="mail-editor-divider" aria-hidden="true"></span>
+              <button type="button" class="mail-editor-tool" data-mail-link>Link</button>
+              <button type="button" class="mail-editor-tool" data-mail-inline-image>Bild einbetten</button>
+              <button type="button" class="mail-editor-tool" data-mail-attach>Anhang hinzufügen</button>
+              <button type="button" class="mail-editor-tool" data-mail-signature>Signatur einfügen</button>
+            </div>
+            <input id="mc-inline-image" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
+            <div id="mc-body" class="input mail-body-input" contenteditable="true" role="textbox" aria-labelledby="mc-body-label" aria-multiline="true" aria-required="true" spellcheck="true">${signatureHtml}</div>
+            <p class="hint">Formatierungen, Links und eingebettete Bilder werden in der E-Mail übernommen. Maximal 20.000 Zeichen einschließlich Formatierungsdaten.</p><p id="mc-body-count" class="mail-body-count" aria-live="polite">0 / 20.000 Zeichen</p>
+          </div>
         </div>
         <div class="mail-panel mail-send-panel">
           <p class="msg" id="mc-msg" role="alert" aria-live="assertive"></p>
@@ -291,6 +431,12 @@ export async function renderMailComposer(app, store, setNotice) {
   const seriesFileInput = app.querySelector('#mc-series-csv');
   const seriesSummary = app.querySelector('#mc-series-summary');
   const seriesPreview = app.querySelector('#mc-series-preview');
+  const bodyEditor = app.querySelector('#mc-body');
+  const bodyCount = app.querySelector('#mc-body-count');
+  const inlineImageInput = app.querySelector('#mc-inline-image');
+  const richToolbar = app.querySelector('.mail-rich-toolbar');
+  let savedEditorRange = null;
+  const inlineImagePreviewUrls = new Map();
   let uploadedFiles = [];
   let uploading = false;
   let removingUpload = false;
@@ -308,14 +454,16 @@ export async function renderMailComposer(app, store, setNotice) {
     if (!seriesRecipients.length) { seriesPreview.hidden = true; return; }
     const first = seriesRecipients[0];
     app.querySelector('#mc-series-preview-subject').textContent = personalizeMailMergeTemplate(app.querySelector('#mc-subject').value, first);
-    app.querySelector('#mc-series-preview-body').textContent = personalizeMailMergeTemplate(app.querySelector('#mc-body').value, first);
+    const previewHtml = personalizeMailMergeTemplate(mailEditorHtml(bodyEditor), first);
+    app.querySelector('#mc-series-preview-body').innerHTML = mailPreviewHtml(previewHtml, inlineImagePreviewUrls);
     seriesPreview.hidden = false;
   };
   const setSubmitting = (active) => {
     submitting = active;
     form.setAttribute('aria-busy', active ? 'true' : 'false');
-    form.querySelectorAll('#mc-files, #mc-series-csv, #mc-series-toggle, #mc-profile, [data-mail-document], [data-upload-select], [data-upload-remove]')
+    form.querySelectorAll('#mc-files, #mc-series-csv, #mc-inline-image, #mc-series-toggle, #mc-profile, [data-mail-document], [data-upload-select], [data-upload-remove], .mail-rich-toolbar button')
       .forEach((control) => { control.disabled = active; });
+    bodyEditor.setAttribute('contenteditable', active ? 'false' : 'true');
     updateSummary();
   };
   const updateSummary = () => {
@@ -332,6 +480,101 @@ export async function renderMailComposer(app, store, setNotice) {
     const profile = usableProfiles.find((item) => item.id === profileSelect.value);
     app.querySelector('#mc-profile-preview').textContent = profile ? `Anzeigename: ${profile.display_name || profile.label || 'VfB Grötzingen'} · Antworten an: ${profile.reply_to}` : '';
   };
+  const rememberEditorRange = () => {
+    const selection = window.getSelection();
+    if (selection?.rangeCount && bodyEditor.contains(selection.anchorNode)) savedEditorRange = selection.getRangeAt(0).cloneRange();
+  };
+  const updateBodyCount = () => {
+    const markup = RICH_MAIL_BODY_PREFIX + mailEditorHtml(bodyEditor);
+    bodyCount.textContent = `${markup.length.toLocaleString('de-DE')} / 20.000 Zeichen`;
+    bodyCount.classList.toggle('is-error', markup.length > 20000);
+  };
+  const updateToolbarState = () => {
+    richToolbar.querySelectorAll('[data-rich-command]').forEach((button) => {
+      let pressed = false;
+      try { pressed = document.queryCommandState(button.dataset.richCommand); } catch { /* browser command state is optional */ }
+      button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    });
+  };
+  const insertAtCaret = (markup) => {
+    insertMailHtmlAtCaret(bodyEditor, markup, savedEditorRange);
+    rememberEditorRange();
+  };
+  bodyEditor.addEventListener('keyup', () => { rememberEditorRange(); updateToolbarState(); });
+  bodyEditor.addEventListener('mouseup', () => { rememberEditorRange(); updateToolbarState(); });
+  bodyEditor.addEventListener('focus', rememberEditorRange);
+  bodyEditor.addEventListener('input', () => { rememberEditorRange(); updateBodyCount(); updateSeriesPreview(); });
+  bodyEditor.addEventListener('paste', (event) => {
+    event.preventDefault();
+    const pastedHtml = event.clipboardData?.getData('text/html');
+    const pastedText = event.clipboardData?.getData('text/plain') || '';
+    const markup = pastedHtml ? sanitizeMailComposerHtml(pastedHtml) : `<p>${esc(pastedText).replace(/\r\n|\r|\n/g, '<br>')}</p>`;
+    insertAtCaret(markup);
+  });
+  richToolbar.querySelectorAll('[data-rich-command]').forEach((button) => {
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => {
+      restoreMailEditorCaret(bodyEditor, savedEditorRange);
+      document.execCommand(button.dataset.richCommand, false, null);
+      rememberEditorRange();
+      bodyEditor.dispatchEvent(new Event('input', { bubbles: true }));
+      updateToolbarState();
+    });
+  });
+  const linkButton = richToolbar.querySelector('[data-mail-link]');
+  linkButton.addEventListener('mousedown', (event) => event.preventDefault());
+  linkButton.addEventListener('click', () => {
+    const requested = window.prompt('Linkadresse eingeben (https:// oder mailto:):');
+    if (requested === null) return;
+    const href = safeMailLink(requested);
+    if (!href) return setError('Bitte eine gültige https://-, http://- oder mailto:-Adresse eingeben.');
+    const selection = window.getSelection();
+    const selectedText = savedEditorRange?.toString() || selection?.toString() || '';
+    restoreMailEditorCaret(bodyEditor, savedEditorRange);
+    if (selectedText) document.execCommand('createLink', false, href);
+    else insertMailHtmlAtCaret(bodyEditor, `<a href="${esc(href)}">${esc(href)}</a>`, savedEditorRange);
+    rememberEditorRange();
+    bodyEditor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  richToolbar.querySelector('[data-mail-inline-image]').addEventListener('mousedown', (event) => event.preventDefault());
+  richToolbar.querySelector('[data-mail-inline-image]').addEventListener('click', () => inlineImageInput.click());
+  richToolbar.querySelector('[data-mail-attach]').addEventListener('mousedown', (event) => event.preventDefault());
+  richToolbar.querySelector('[data-mail-attach]').addEventListener('click', () => fileInput.click());
+  richToolbar.querySelector('[data-mail-signature]').addEventListener('mousedown', (event) => event.preventDefault());
+  richToolbar.querySelector('[data-mail-signature]').addEventListener('click', () => {
+    if (!signatureHtml) return setError('Es ist keine Signatur hinterlegt.');
+    insertAtCaret(`<p><br></p>${signatureHtml}`);
+    setError('');
+  });
+  inlineImageInput.addEventListener('change', async () => {
+    const file = inlineImageInput.files?.[0];
+    inlineImageInput.value = '';
+    if (!file) return;
+    if (!INLINE_IMAGE_MIME.has(file.type)) return setError('Für eingebettete Bilder bitte JPG, PNG oder WebP verwenden.');
+    if (file.size < 1 || file.size > MAX_ATTACHMENT_BYTES) return setError('Das Bild ist leer oder größer als 5 MB.');
+    if (totalAttachmentCount() >= MAX_ATTACHMENTS || totalAttachmentBytes() + file.size > MAX_ATTACHMENT_BYTES) {
+      return setError('Für das eingebettete Bild muss innerhalb der Grenzen von fünf Dateien und 5 MB Platz sein.');
+    }
+    uploading = true;
+    updateSummary();
+    try {
+      const uploaded = await store.uploadMailComposerAttachment(file);
+      uploadedFiles.push({ ...uploaded, selected: true });
+      const previewUrl = URL.createObjectURL(file);
+      inlineImagePreviewUrls.set(uploaded.id, previewUrl);
+      renderUploaded();
+      insertMailImageAtCaret(bodyEditor, uploaded.id, uploaded.file_name || file.name, previewUrl, savedEditorRange);
+      rememberEditorRange();
+      setError('');
+    } catch (error) {
+      setError(error?.message || `„${file.name}“ konnte nicht eingebettet werden.`);
+    } finally {
+      uploading = false;
+      updateSummary();
+    }
+  });
+  updateBodyCount();
+  updateToolbarState();
   const renderUploaded = () => {
     uploadList.innerHTML = uploadedFiles.length ? uploadedFiles.map((file) => `<li><label class="check"><input type="checkbox" data-upload-select="${esc(file.id)}" ${file.selected ? 'checked' : ''}><span>${esc(file.file_name)} · ${(Number(file.file_size) / 1024).toFixed(0)} KB</span></label><button type="button" class="link-btn" data-upload-remove="${esc(file.id)}">Entfernen</button></li>`).join('') : '<li class="hint">Noch keine eigenen Dateien hinzugefügt.</li>';
     uploadList.querySelectorAll('[data-upload-select]').forEach((input) => input.addEventListener('change', () => {
@@ -352,6 +595,9 @@ export async function renderMailComposer(app, store, setNotice) {
       updateSummary();
       try {
         await store.deleteMailComposerAttachment(button.dataset.uploadRemove);
+        const previewUrl = inlineImagePreviewUrls.get(button.dataset.uploadRemove);
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        inlineImagePreviewUrls.delete(button.dataset.uploadRemove);
         uploadedFiles = uploadedFiles.filter((item) => item.id !== button.dataset.uploadRemove);
         renderUploaded();
         updateSummary();
@@ -383,7 +629,6 @@ export async function renderMailComposer(app, store, setNotice) {
     updateSeriesPreview();
   });
   app.querySelector('#mc-subject').addEventListener('input', updateSeriesPreview);
-  app.querySelector('#mc-body').addEventListener('input', updateSeriesPreview);
   seriesFileInput.addEventListener('change', async () => {
     const file = seriesFileInput.files?.[0];
     seriesFileInput.value = '';
@@ -453,9 +698,14 @@ export async function renderMailComposer(app, store, setNotice) {
       if (new Set(all.map((address) => address.toLowerCase())).size !== all.length) return setError('Eine E-Mail-Adresse darf nur einmal über An, CC oder BCC eingetragen werden.');
     }
     const subject = app.querySelector('#mc-subject').value.trim();
-    const bodyText = app.querySelector('#mc-body').value.trim();
+    const bodyHtml = mailEditorHtml(bodyEditor);
+    const bodyText = `${RICH_MAIL_BODY_PREFIX}${bodyHtml}`;
+    const plainBodyText = mailHtmlPlainText(bodyHtml);
+    const inlineIds = inlineMailImageIds(bodyHtml);
+    const selectedUploadIds = new Set(selectedUploads().map((file) => file.id));
     if (!subject || subject.length > 200 || /[\r\n]/.test(subject)) return setError('Bitte einen gültigen Betreff eingeben (maximal 200 Zeichen).');
-    if (!bodyText || bodyText.length > 20000) return setError('Bitte einen Nachrichtentext eingeben (maximal 20.000 Zeichen).');
+    if ((!plainBodyText && !inlineIds.length) || bodyText.length > 20000) return setError('Bitte eine Nachricht eingeben (maximal 20.000 Zeichen einschließlich Formatierung).');
+    if (inlineIds.some((id) => !selectedUploadIds.has(id))) return setError('Ein eingebettetes Bild fehlt in der Anhangsliste. Bitte erneut einbetten oder wieder hinzufügen.');
     if (uploading) return setError('Bitte warten, bis die Anhänge hochgeladen wurden.');
     if (removingUpload) return setError('Bitte warten, bis der Anhang entfernt wurde.');
     if (totalAttachmentCount() > MAX_ATTACHMENTS || totalAttachmentBytes() > MAX_ATTACHMENT_BYTES) return setError('Bitte die Anhangsgrenze von fünf Dateien und 5 MB einhalten.');
@@ -481,6 +731,7 @@ export async function renderMailComposer(app, store, setNotice) {
         await store.queueComposerMail({ to, cc, bcc, profileId: profileSelect.value, subject, bodyText, documentIds, uploadIds });
         setNotice('ok', 'Die Nachricht wurde sicher in die Versandwarteschlange gestellt.');
       }
+      inlineImagePreviewUrls.forEach((url) => URL.revokeObjectURL(url));
       await renderMailComposer(app, store, setNotice);
     } catch (error) {
       setSubmitting(false);
