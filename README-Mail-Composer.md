@@ -14,9 +14,9 @@ Dieses kumulative Patch-Paket enthält den vorherigen Buchungsbestätigungs-/Aud
 - Versand über das vorhandene SMTP-Konto; Antwortprofil aus der Mailkonfiguration.
 - Globale Signatur wird im bearbeitbaren Nachrichtentext vorausgefüllt.
 - Empfängerfelder An, CC und BCC akzeptieren Einzeladressen sowie Komma-/Semikolonlisten. BCC wird nicht als sichtbarer Nachrichtenheader versendet.
-- Der Schalter **Serienbrief aktivieren** importiert eine CSV-Datei mit den Spalten `Anrede`, `Vorname`, `Nachname` und `E-Mail-Adresse` (alternativ eine Spalte `Name`). Unterstützt werden Semikolon- und Komma-CSV. Die Datei darf höchstens 1 MB und die Liste höchstens 100 Empfänger enthalten.
+- Der Schalter **Serienbrief aktivieren** importiert CSV-Dateien (Komma oder Semikolon) sowie Excel-Dateien im Format `.xls` und `.xlsx`. Erforderliche Spalten: `Anrede`, `Vorname`, `Nachname` und `E-Mail-Adresse` (alternativ eine Spalte `Name`). Bei Excel werden das erste Tabellenblatt und die erste Zeile als Kopfzeile verwendet. Dateien dürfen höchstens 1 MB und Listen höchstens 100 Empfänger enthalten.
 - Vor dem Einreihen wird eine Vorschau für den ersten Eintrag angezeigt. Verfügbare Platzhalter im Betreff und Nachrichtentext: `{{Anrede}}`, `{{Vorname}}`, `{{Nachname}}` und `{{Name}}`. Jede Person erhält eine eigene E-Mail; Empfänger werden nicht miteinander offengelegt. Der Workflow verarbeitet höchstens 20 Einzelmails pro Lauf (planmäßig alle fünf Minuten).
-- Eine Beispieldatei liegt unter `assets/templates/serienbrief-empfaenger-beispiel.csv`.
+- Beispieldateien liegen unter `assets/templates/serienbrief-empfaenger-beispiel.csv` und `assets/templates/serienbrief-empfaenger-beispiel.xlsx`.
 - Anhänge aus der gemeinsamen Dokumentenablage oder manuelle Uploads werden jeweils jeder Serienbrief-Mail beigefügt. Unterstützt werden PDF, JPG, PNG und WebP; insgesamt höchstens fünf Dateien und 5 MB je Nachricht.
 - Versandverlauf ist nur für den Ersteller und Administratoren einsehbar. Manuelle Dateien liegen privat und werden nach Versand oder Ablauf bereinigt; der Nachrichtenverlauf wird nach einem Jahr gelöscht.
 
