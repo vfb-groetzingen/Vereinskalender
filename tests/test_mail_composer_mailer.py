@@ -40,6 +40,19 @@ class MailComposerMailerTests(unittest.TestCase):
         self.assertEqual(str(message['Reply-To']), 'vorstand@example.org')
         self.assertIn('vfb-app@vfb-groetzingen.de', str(message['From']))
 
+    def test_campaign_message_must_have_exactly_one_visible_recipient(self):
+        item = self.message_item()
+        item['campaign_id'] = 'e62a1f2c-5f91-4c7f-b8ef-18e9bd42b882'
+        item['cc_addresses'] = []
+        item['bcc_addresses'] = []
+        item['to_addresses'] = ['one@example.org', 'two@example.org']
+        with self.assertRaisesRegex(RuntimeError, 'genau eine einzelne'):
+            mailer.build_message(item)
+        item['to_addresses'] = ['one@example.org']
+        message, envelope = mailer.build_message(item)
+        self.assertEqual(envelope, ['one@example.org'])
+        self.assertIsNone(message['Bcc'])
+
     def test_cc_only_or_bcc_only_uses_undisclosed_recipients_header(self):
         item = self.message_item()
         item['to_addresses'] = []
@@ -85,6 +98,53 @@ class MailComposerMailerTests(unittest.TestCase):
         unsafe = [{'filename': 'bad\nname.pdf', 'mime_type': 'application/pdf', 'content': b'x'}]
         with self.assertRaisesRegex(RuntimeError, 'Mailanhang'):
             mailer.build_message(item, unsafe)
+
+
+    def test_campaign_loads_shared_manual_uploads_for_each_individual_mail(self):
+        upload_id = 'b78484bf-a1ca-4fd8-89ef-b027b3ae02bf'
+        owner_id = '9fd0e395-c2a8-4578-a649-bdd70d9855d4'
+        campaign_id = 'e62a1f2c-5f91-4c7f-b8ef-18e9bd42b882'
+        calls = []
+        original_api = mailer.api
+        original_download = mailer.storage_download
+        def fake_api(method, path, body=None, prefer=None):
+            calls.append(path)
+            if path.startswith('mail_composer_campaigns?'):
+                return [{'upload_ids': [upload_id]}]
+            if path.startswith('mail_composer_uploads?'):
+                return [{
+                    'id': upload_id, 'created_by': owner_id, 'file_name': 'Info.pdf',
+                    'storage_path': f'{owner_id}/{upload_id}/Info.pdf', 'mime_type': 'application/pdf',
+                    'file_size': 3, 'queued_campaign_id': campaign_id
+                }]
+            return []
+        mailer.api = fake_api
+        mailer.storage_download = lambda bucket, path, size: b'PDF'
+        try:
+            attachments = mailer.load_attachments({
+                'id': '0aeb90ac-dc5e-45fd-b5f1-b7a5e5bb3418', 'campaign_id': campaign_id,
+                'document_ids': [], 'upload_ids': []
+            })
+        finally:
+            mailer.api = original_api
+            mailer.storage_download = original_download
+        self.assertEqual(attachments[0]['filename'], 'Info.pdf')
+        self.assertIn(f'queued_campaign_id=eq.{campaign_id}', calls[1])
+
+    def test_campaign_uploads_are_retained_while_other_recipient_messages_are_active(self):
+        campaign_id = 'e62a1f2c-5f91-4c7f-b8ef-18e9bd42b882'
+        calls = []
+        original_api = mailer.api
+        original_cleanup = mailer.cleanup_upload_rows
+        mailer.api = lambda method, path, body=None, prefer=None: calls.append(path) or [{'id': 'still-pending'}]
+        mailer.cleanup_upload_rows = lambda rows: self.fail('campaign attachments should remain until all messages finish')
+        try:
+            mailer.cleanup_sent_uploads({'id': 'one-mail', 'campaign_id': campaign_id})
+        finally:
+            mailer.api = original_api
+            mailer.cleanup_upload_rows = original_cleanup
+        self.assertEqual(len(calls), 1)
+        self.assertIn('status=in.(pending,sending)', calls[0])
 
     def test_cleanup_keeps_database_row_when_storage_removal_fails(self):
         original_delete = mailer.delete_storage_object

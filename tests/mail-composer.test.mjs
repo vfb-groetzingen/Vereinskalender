@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { isMailAddress, parseMailRecipients } from '../assets/js/mail-composer.js';
+import { isMailAddress, parseMailRecipients, parseMailMergeCsv, personalizeMailMergeTemplate, MAX_MAIL_MERGE_RECIPIENTS } from '../assets/js/mail-composer.js';
 
 const migration = await readFile(new URL('../supabase/migration-mail-composer.sql', import.meta.url), 'utf8');
 const workflow = await readFile(new URL('../.github/workflows/booking-notifications.yml', import.meta.url), 'utf8');
+const storeSource = await readFile(new URL('../assets/js/data.js', import.meta.url), 'utf8');
+const sampleCsv = await readFile(new URL('../assets/templates/serienbrief-empfaenger-beispiel.csv', import.meta.url), 'utf8');
 
 test('accepts one recipient and trims comma- and semicolon-separated lists', () => {
   assert.deepEqual(parseMailRecipients('  person@example.org  '), ['person@example.org']);
@@ -35,4 +37,44 @@ test('mail composer history policies are defined once and limited to owners/admi
 
 test('existing workflow invokes the composer worker with the existing SMTP secrets', () => {
   assert.match(workflow, /Persönliche Composer-Mails verarbeiten[\s\S]*?if: always\(\)[\s\S]*?STRATO_SMTP_USER:[\s\S]*?STRATO_SMTP_PASSWORD:[\s\S]*?python3 scripts\/send_mail_composer\.py/);
+});
+
+
+test('loads the provided German CSV sample and normalizes its recipients', () => {
+  const recipients = parseMailMergeCsv(sampleCsv);
+  assert.equal(recipients.length, 2);
+  assert.deepEqual(recipients[0], {
+    salutation: 'Frau', first_name: 'Maria', last_name: 'Muster',
+    name: 'Maria Muster', email: 'maria.muster@example.org'
+  });
+});
+
+test('parses comma CSV with quoted names and rejects missing, duplicate, or invalid recipients', () => {
+  const recipients = parseMailMergeCsv('Anrede,Vorname,Nachname,E-Mail-Adresse\nFrau,"Anna, Luise",Beispiel,anna@example.org');
+  assert.equal(recipients[0].first_name, 'Anna, Luise');
+  assert.throws(() => parseMailMergeCsv('Anrede;Name;E-Mail-Adresse\nFrau;Ohne Mail;'), /E-Mail-Adresse/);
+  assert.throws(() => parseMailMergeCsv('Anrede;Name;E-Mail-Adresse\nFrau;Doppelt;a@example.org\nHerr;Doppelt;a@example.org'), /doppelt/);
+  assert.throws(() => parseMailMergeCsv('Anrede;Name;E-Mail-Adresse\nFrau;Falsch;keine-mail'), /ungültig/);
+});
+
+test('personalizes all supported placeholders and enforces the 100-recipient ceiling', () => {
+  const recipient = { salutation: 'Herr', first_name: 'Max', last_name: 'Beispiel', name: 'Max Beispiel' };
+  assert.equal(personalizeMailMergeTemplate('{{Anrede}} {{Name}} / {{Vorname}} {{Nachname}}', recipient), 'Herr Max Beispiel / Max Beispiel');
+  const rows = ['Anrede;Name;E-Mail-Adresse', ...Array.from({ length: MAX_MAIL_MERGE_RECIPIENTS + 1 }, (_, index) => `Frau;Person ${index};person${index}@example.org`)];
+  assert.throws(() => parseMailMergeCsv(rows.join('\n')), /höchstens 100/i);
+});
+
+test('server queues a series as independent, grouped outbox messages', () => {
+  assert.match(migration, /create or replace function public\.queue_mail_composer_series/);
+  assert.match(migration, /array\[v_email\], '\{\}'::text\[\], '\{\}'::text\[\]/);
+  assert.match(migration, /campaign_size/);
+  assert.match(migration, /queued_campaign_id/);
+  assert.match(migration, /grant execute on function public\.queue_mail_composer_series/);
+});
+
+
+test('client queues campaigns through the dedicated secured RPC', () => {
+  assert.match(storeSource, /queueComposerSeriesMail[\s\S]*?rpc\/queue_mail_composer_series/);
+  assert.match(storeSource, /p_recipients: recipients/);
+  assert.match(storeSource, /p_subject_template: subjectTemplate/);
 });
