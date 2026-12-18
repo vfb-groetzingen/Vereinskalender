@@ -1,7 +1,7 @@
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const MAX_RECIPIENTS = 50;
-export const MAX_MAIL_MERGE_RECIPIENTS = 100;
+export const MAX_MAIL_MERGE_RECIPIENTS = 1000;
 const MAX_MAIL_MERGE_FILE_BYTES = 1024 * 1024;
 const ALLOWED_MIME = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 const MAIL_FROM = 'vfb-app@vfb-groetzingen.de';
