@@ -55,7 +55,7 @@ create policy mail_composer_files_editor_delete on storage.objects
 create table if not exists public.mail_composer_campaigns (
   id uuid primary key default gen_random_uuid(),
   created_by uuid references auth.users(id) on delete set null,
-  recipient_count integer not null check (recipient_count between 1 and 100),
+  recipient_count integer not null check (recipient_count between 1 and 1000),
   subject_template text not null check (char_length(subject_template) between 1 and 200),
   upload_ids uuid[] not null default '{}',
   created_at timestamptz not null default now()
@@ -74,7 +74,7 @@ create table if not exists public.mail_composer_outbox (
   document_ids uuid[] not null default '{}',
   upload_ids uuid[] not null default '{}',
   campaign_id uuid references public.mail_composer_campaigns(id) on delete set null,
-  campaign_size integer check (campaign_size between 1 and 100),
+  campaign_size integer check (campaign_size between 1 and 1000),
   campaign_label text,
   status text not null default 'pending' check (status in ('pending','sending','sent','failed')),
   created_at timestamptz not null default now(),
@@ -379,8 +379,8 @@ begin
     raise exception 'Die Empfängerliste ist ungültig.' using errcode = '22023';
   end if;
   v_recipient_count := jsonb_array_length(p_recipients);
-  if v_recipient_count < 1 or v_recipient_count > 100 then
-    raise exception 'Ein Serienbrief muss ein bis 100 Empfänger enthalten.' using errcode = '22023';
+  if v_recipient_count < 1 or v_recipient_count > 1000 then
+    raise exception 'Ein Serienbrief muss ein bis 1000 Empfänger enthalten.' using errcode = '22023';
   end if;
   if p_profile_id is null or nullif(btrim(p_subject_template), '') is null
      or char_length(p_subject_template) > 200
@@ -524,7 +524,7 @@ begin
     select * from public.mail_composer_outbox
      where status = 'pending' and next_attempt_at <= now()
      order by created_at
-     limit greatest(1, least(coalesce(p_limit, 25), 50))
+     limit greatest(1, least(coalesce(p_limit, 25), 500))
      for update skip locked
   loop
     update public.mail_composer_outbox
