@@ -5,6 +5,9 @@ import { isMailAddress, parseMailRecipients, parseMailMergeCsv, parseMailMergeRo
 
 const migration = await readFile(new URL('../supabase/migration-mail-composer.sql', import.meta.url), 'utf8');
 const workflow = await readFile(new URL('../.github/workflows/booking-notifications.yml', import.meta.url), 'utf8');
+const composerWorkflow = await readFile(new URL('../.github/workflows/mail-composer.yml', import.meta.url), 'utf8');
+const maxMigration = await readFile(new URL('../supabase/migration-mail-composer-max-1000-batch-500.sql', import.meta.url), 'utf8');
+const composerWorker = await readFile(new URL('../scripts/send_mail_composer.py', import.meta.url), 'utf8');
 const storeSource = await readFile(new URL('../assets/js/data.js', import.meta.url), 'utf8');
 const sampleCsv = await readFile(new URL('../assets/templates/serienbrief-empfaenger-beispiel.csv', import.meta.url), 'utf8');
 const sampleXlsx = new Uint8Array(await readFile(new URL('../assets/templates/serienbrief-empfaenger-beispiel.xlsx', import.meta.url)));
@@ -39,8 +42,21 @@ test('mail composer history policies are defined once and limited to owners/admi
   assert.match(migration, /created_by = auth\.uid\(\) or public\.is_admin\(\)/);
 });
 
-test('existing workflow invokes the composer worker with the existing SMTP secrets', () => {
-  assert.match(workflow, /Persönliche Composer-Mails verarbeiten[\s\S]*?if: always\(\)[\s\S]*?STRATO_SMTP_USER:[\s\S]*?STRATO_SMTP_PASSWORD:[\s\S]*?python3 scripts\/send_mail_composer\.py/);
+test('paced personal-mail workflow is separate from bookings and reminders', () => {
+  assert.doesNotMatch(workflow, /send_mail_composer\.py/);
+  assert.match(composerWorkflow, /schedule:[\s\S]*?cron: \"\*\/5 \* \* \* \*\"/);
+  assert.match(composerWorkflow, /workflow_dispatch/);
+  assert.match(composerWorkflow, /timeout-minutes: 240/);
+  assert.match(composerWorkflow, /STRATO_SMTP_USER:[\s\S]*?STRATO_SMTP_PASSWORD:[\s\S]*?python3 scripts\/send_mail_composer\.py/);
+  assert.match(composerWorker, /MAX_BATCH_SIZE = 500/);
+  assert.match(composerWorker, /SEND_INTERVAL_SECONDS = 20/);
+  assert.match(composerWorker, /claim_outbox\(MAX_BATCH_SIZE\)/);
+  assert.match(composerWorker, /time\.sleep\(SEND_INTERVAL_SECONDS\)/);
+  assert.equal(MAX_MAIL_MERGE_RECIPIENTS, 1000);
+  assert.match(maxMigration, /limit greatest\(1, least\(coalesce\(p_limit, 25\), 500\)\)/);
+  assert.match(maxMigration, /recipient_count between 1 and 1000/);
+  assert.match(maxMigration, /campaign_size between 1 and 1000/);
+  assert.match(maxMigration, /v_recipient_count > 1000/);
 });
 
 
@@ -60,6 +76,20 @@ test('reads the Excel example from its first worksheet and normalizes recipients
     salutation: 'Frau', first_name: 'Maria', last_name: 'Muster',
     name: 'Maria Muster', email: 'maria.muster@example.org'
   });
+});
+
+test('offers downloadable CSV, XLSX and legacy XLS sample files', async () => {
+  const composer = await readFile(new URL('../assets/js/mail-composer.js', import.meta.url), 'utf8');
+  const downloadableXls = new Uint8Array(await readFile(new URL('../assets/templates/serienbrief-empfaenger-beispiel.xls', import.meta.url)));
+  assert.match(composer, /mailMergeSampleCsvUrl/);
+  assert.match(composer, /mailMergeSampleXlsxUrl/);
+  assert.match(composer, /mailMergeSampleXlsUrl/);
+  assert.match(composer, /download>CSV/);
+  assert.match(composer, /download>Excel \(\.xlsx\)/);
+  assert.match(composer, /download>Excel 97–2003 \(\.xls\)/);
+  assert.ok(downloadableXls.byteLength > 0);
+  const recipients = await parseMailMergeFile(spreadsheetFile('serienbrief-empfaenger-beispiel.xls', downloadableXls));
+  assert.equal(recipients.length, 2);
 });
 
 test('reads legacy XLS files and dispatches CSV uploads', async () => {
@@ -117,11 +147,11 @@ test('parses comma CSV with quoted names and rejects missing, duplicate, or inva
   assert.throws(() => parseMailMergeCsv('Anrede;Name;E-Mail-Adresse\nFrau;Falsch;keine-mail'), /ungültig/);
 });
 
-test('personalizes all supported placeholders and enforces the 100-recipient ceiling', () => {
+test('personalizes all supported placeholders and enforces the 1,000-recipient ceiling', () => {
   const recipient = { salutation: 'Herr', first_name: 'Max', last_name: 'Beispiel', name: 'Max Beispiel' };
   assert.equal(personalizeMailMergeTemplate('{{Anrede}} {{Name}} / {{Vorname}} {{Nachname}}', recipient), 'Herr Max Beispiel / Max Beispiel');
   const rows = ['Anrede;Name;E-Mail-Adresse', ...Array.from({ length: MAX_MAIL_MERGE_RECIPIENTS + 1 }, (_, index) => `Frau;Person ${index};person${index}@example.org`)];
-  assert.throws(() => parseMailMergeCsv(rows.join('\n')), /höchstens 100/i);
+  assert.throws(() => parseMailMergeCsv(rows.join('\n')), /höchstens 1000/i);
 });
 
 test('server queues a series as independent, grouped outbox messages', () => {
