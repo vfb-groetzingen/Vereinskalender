@@ -10,6 +10,7 @@ import re
 import smtplib
 import ssl
 import sys
+import time
 from email.message import EmailMessage
 from email.utils import formataddr
 from urllib.error import HTTPError, URLError
@@ -20,6 +21,8 @@ FROM_EMAIL = "vfb-app@vfb-groetzingen.de"
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 MAX_ATTACHMENTS = 5
 MAX_RECIPIENTS = 50
+MAX_BATCH_SIZE = 500
+SEND_INTERVAL_SECONDS = 20
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89ab][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
 EMAIL_RE = re.compile(r"^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$")
 ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
@@ -356,7 +359,7 @@ def smtp_connect():
     return smtp
 
 
-def claim_outbox(limit=25):
+def claim_outbox(limit=MAX_BATCH_SIZE):
     return api("POST", "rpc/claim_mail_composer_outbox", {"p_limit": limit}) or []
 
 
@@ -456,10 +459,10 @@ def process():
     smtp = smtp_connect()
     try:
         while True:
-            batch = claim_outbox(20)
+            batch = claim_outbox(MAX_BATCH_SIZE)
             if not batch:
                 break
-            for item in batch:
+            for index, item in enumerate(batch):
                 try:
                     attachments = load_attachments(item)
                     message, envelope = build_message(item, attachments)
@@ -490,6 +493,9 @@ def process():
                         update_outbox(item["id"], "failed", error)
                         best_effort_cleanup_uploads(item)
                         print(f"Composer-Mail nach fünf Versuchen endgültig fehlgeschlagen: {item.get('id')}: {error}", file=sys.stderr)
+                finally:
+                    if index < len(batch) - 1:
+                        time.sleep(SEND_INTERVAL_SECONDS)
             break
     finally:
         try:
