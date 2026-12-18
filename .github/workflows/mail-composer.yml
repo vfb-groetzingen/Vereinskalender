@@ -1,0 +1,27 @@
+name: Persönliche Serienbrief-Mails
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-mail-composer
+  cancel-in-progress: false
+
+jobs:
+  send-personal-mails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bis zu 500 persönliche E-Mails mit 20 Sekunden Mindestabstand verarbeiten
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          STRATO_SMTP_USER: ${{ secrets.STRATO_SMTP_USER }}
+          STRATO_SMTP_PASSWORD: ${{ secrets.STRATO_SMTP_PASSWORD }}
+        run: python3 scripts/send_mail_composer.py
