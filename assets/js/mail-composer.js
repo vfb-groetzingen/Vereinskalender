@@ -337,6 +337,7 @@ export async function renderMailComposer(app, store, setNotice) {
   const signatureHtml = signatureToRichHtml(config?.event_signature_html ?? 'Mit freundlichen Grüßen\nVfB Grötzingen\n\nInternet: http://www.vfb-groetzingen.de/');
   const mailMergeSampleCsvUrl = new URL('../templates/serienbrief-empfaenger-beispiel.csv', import.meta.url).href;
   const mailMergeSampleXlsxUrl = new URL('../templates/serienbrief-empfaenger-beispiel.xlsx', import.meta.url).href;
+  const mailMergeSampleXlsUrl = new URL('../templates/serienbrief-empfaenger-beispiel.xls', import.meta.url).href;
   const docOptions = documents.map((item) => `<label class="check mail-document-option"><input type="checkbox" data-mail-document="${esc(item.id)}"><span><strong>${esc(item.title)}</strong><small>${esc(item.file_name)} · ${(Number(item.file_size || 0) / 1024).toFixed(0)} KB</small></span></label>`).join('');
   const historyRows = buildHistoryRows(history);
 
@@ -360,7 +361,9 @@ export async function renderMailComposer(app, store, setNotice) {
             <p class="hint mail-address-examples">Beispiele: <code>mail@gmail.de</code> · <code>mail@gmail.de, mail@web.de</code> · <code>mail@gmail.de; mail@web.de</code></p>
           </div>
           <div id="mc-series-fields" class="mail-series-fields" hidden>
-            <div class="field"><label for="mc-series-csv">Empfängerliste als CSV oder Excel</label><input id="mc-series-csv" class="input" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p class="hint">Spalten: Anrede, Vorname, Nachname, E-Mail-Adresse. Alternativ ist eine Spalte „Name“ möglich. Bei Excel werden das erste Tabellenblatt und die erste Zeile als Kopfzeile verwendet. Maximal ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger und 1 MB. Beispiele: <a href="${esc(mailMergeSampleCsvUrl)}" download>CSV</a> · <a href="${esc(mailMergeSampleXlsxUrl)}" download>Excel</a>.</p></div>
+            <div class="field"><label for="mc-series-csv">Empfängerliste als CSV oder Excel</label><input id="mc-series-csv" class="input" type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><p class="hint">Spalten: Anrede, Vorname, Nachname, E-Mail-Adresse. Alternativ ist eine Spalte „Name“ möglich. Bei Excel werden das erste Tabellenblatt und die erste Zeile als Kopfzeile verwendet. Maximal ${MAX_MAIL_MERGE_RECIPIENTS} Empfänger und 1 MB.</p>
+              <div class="mail-sample-downloads" aria-label="Beispiel-Empfängerlisten herunterladen"><strong>Beispieldateien herunterladen:</strong><a class="btn btn-small" href="${esc(mailMergeSampleCsvUrl)}" download>CSV</a><a class="btn btn-small" href="${esc(mailMergeSampleXlsxUrl)}" download>Excel (.xlsx)</a><a class="btn btn-small" href="${esc(mailMergeSampleXlsUrl)}" download>Excel 97–2003 (.xls)</a></div>
+            </div>
             <p id="mc-series-summary" class="mail-attachment-summary" role="status" aria-live="polite">Noch keine Empfängerliste geladen.</p>
             <div id="mc-series-preview" class="mail-series-preview" hidden><strong>Vorschau für den ersten Eintrag</strong><p id="mc-series-preview-subject"></p><div id="mc-series-preview-body" class="mail-series-preview-body"></div></div>
             <p class="hint">Platzhalter: <code>{{Anrede}}</code>, <code>{{Vorname}}</code>, <code>{{Nachname}}</code>, <code>{{Name}}</code>. CC/BCC sind im Serienbrief-Modus ausgeschaltet; Empfänger sehen einander nicht.</p>
