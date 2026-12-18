@@ -33,11 +33,3 @@ jobs:
           STRATO_SMTP_USER: ${{ secrets.STRATO_SMTP_USER }}
           STRATO_SMTP_PASSWORD: ${{ secrets.STRATO_SMTP_PASSWORD }}
         run: python3 scripts/send_annual_event_lifecycle_emails.py
-      - name: Persönliche Composer-Mails verarbeiten
-        if: always()
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          STRATO_SMTP_USER: ${{ secrets.STRATO_SMTP_USER }}
-          STRATO_SMTP_PASSWORD: ${{ secrets.STRATO_SMTP_PASSWORD }}
-        run: python3 scripts/send_mail_composer.py
