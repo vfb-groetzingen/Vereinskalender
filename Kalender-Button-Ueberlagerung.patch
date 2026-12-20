@@ -1,0 +1,41 @@
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -619,11 +619,11 @@
+     return `<div class="tg-col ${isToday ? 'is-today' : ''}" data-date="${L.ymd(d)}" role="group" aria-label="${esc(dayLong(d))}">
+       <button type="button" class="tg-head tg-day-button" data-goto="${L.ymd(d)}" aria-label="${esc(dayLong(d))} in Tagesansicht öffnen"><span class="tg-dow">${esc(dayName(d))}</span><span class="tg-date">${d.getDate()}.${d.getMonth() + 1}.</span></button>
+       <div class="calendar-all-day-slot" aria-label="${dayMarkers.length} ganztägige Ereignisse">${calendarEventMarkerList(dayMarkers) || '<span class="calendar-all-day-empty">–</span>'}</div>
+-      <div class="tg-body" style="height:${height}px">${hours.map((h) => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${evs}</div>
++      <div class="tg-body" style="height:${height}px">${hours.slice(0, -1).map(() => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${evs}</div>
+     </div>`;
+   }).join('');
+   return `<div class="tg tg-mobile-fit" style="--cols:${colW}">
+-    <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">${S.roomView === 'week' ? `W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}` : ''}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((h) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(h).padStart(2, '0')}:00</div>`).join('')}</div></div>
++    <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">${S.roomView === 'week' ? `W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}` : ''}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((h) => `<div class="tg-label" style="height:${h === DE ? 0 : HOUR_PX}px">${String(h).padStart(2, '0')}:00</div>`).join('')}</div></div>
+     <div class="tg-cols">${cols}</div>
+   </div>`;
+ }
+@@ -894,11 +894,11 @@
+     return `<div class="tg-col ${isToday ? 'is-today' : ''}" role="group" aria-label="${esc(dayLong(day))}">
+       <button type="button" class="tg-head tg-day-button" data-plan-goto="${L.ymd(day)}" aria-label="${esc(dayLong(day))} in Tagesansicht öffnen"><span class="tg-dow">${esc(dayName(day))}</span><span class="tg-date">${day.getDate()}. <span class="tg-month">${esc(day.toLocaleDateString('de-DE', { month: 'short' }))}</span></span></button>
+       <div class="calendar-all-day-slot" aria-label="${dayMarkers.length} ganztägige Ereignisse">${markerHtml || '<span class="calendar-all-day-empty">–</span>'}</div>
+-      <div class="tg-body" data-date="${L.ymd(day)}" style="height:${height}px">${hours.map(() => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${events}</div>
++      <div class="tg-body" data-date="${L.ymd(day)}" style="height:${height}px">${hours.slice(0, -1).map(() => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${events}</div>
+     </div>`;
+   }).join('');
+   return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid tg-mobile-fit" style="--cols:${range.days.length}">
+-    <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((hour) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(hour).padStart(2, '0')}:00</div>`).join('')}</div></div>
++    <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((hour) => `<div class="tg-label" style="height:${hour === DE ? 0 : HOUR_PX}px">${String(hour).padStart(2, '0')}:00</div>`).join('')}</div></div>
+     <div class="tg-cols">${cols}</div>
+   </div>${bookings.length || calendarMarkers.length ? '' : '<p class="combined-no-bookings">Keine Termine im gewählten Zeitraum für die ausgewählten Rubriken.</p>'}</div>`;
+ }
+--- a/assets/css/style.css
++++ b/assets/css/style.css
+@@ -784,7 +784,7 @@
+ }
+ 
+ /* Schnelle Navigation ohne weitere, verschachtelte Scrollfläche. */
+-.calendar-jump { display: none; }
++.calendar-jump { display: none; position: relative; z-index: 2; }
+ @media screen and (max-width: 640px),
+        screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+   .cal-wrap.time-grid-wrap, .combined-main .combined-calendar-wrap { overflow: visible; }
