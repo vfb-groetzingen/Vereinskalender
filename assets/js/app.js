@@ -531,7 +531,7 @@ async function renderRoom(res) {
 
   app.innerHTML = `
     <nav class="crumbs" aria-label="Pfad"><a href="${HOME}" data-link="/">Start</a> / <span>${esc(res.name)}</span></nav>
-    <header class="page-head">
+    <header class="page-head room-page-head">
       <div>
         <h1><span class="chip chip-lg" style="background:${esc(res.color)}" aria-hidden="true"></span>${esc(res.name)}</h1>
         <p class="muted">${res.type === 'raum' ? 'Raum' : 'Platz'} · Direktlink: <a href="${roomUrl(res.slug)}" data-link="/raeume/${esc(res.slug)}">${esc(roomUrl(res.slug))}</a></p>
@@ -547,7 +547,7 @@ async function renderRoom(res) {
         ${isEditor() ? `<button type="button" class="btn btn-primary" id="btn-new" data-res="${esc(res.id)}">Neuer Termin</button>` : ''}
       </div>
     </header>
-    <div class="toolbar" role="toolbar" aria-label="Kalender steuern">
+    <div class="toolbar room-toolbar" role="toolbar" aria-label="Kalender steuern">
       <div class="btn-group">
         <button type="button" class="btn" id="prev" aria-label="Zurück">‹</button>
         <button type="button" class="btn" id="today">Heute</button>
@@ -558,9 +558,11 @@ async function renderRoom(res) {
         ${['day', 'week', 'month'].map((v) => `<button type="button" class="btn ${S.roomView === v ? 'btn-active' : ''}" data-view="${v}" aria-pressed="${S.roomView === v}">${{ day: 'Tag', week: 'Woche', month: 'Monat' }[v]}</button>`).join('')}
       </div>
     </div>
-    <div class="cal-wrap">
+    ${S.roomView === 'month' ? '' : calendarJumpButton('end')}
+    <div class="cal-wrap ${S.roomView === 'month' ? '' : 'time-grid-wrap'}">
       ${S.roomView === 'month' ? monthGrid(range, mine, res.id) : timeGrid(range, mine, res.id)}
     </div>
+    ${S.roomView === 'month' ? '' : calendarJumpButton('start')}
     ${isEditor() ? '<p class="hint calendar-create-hint">Tipp: Doppelklick oder Rechtsklick auf eine freie Kalenderfläche legt einen Termin an. Im Zeitraster wird die angeklickte Uhrzeit übernommen.</p>' : ''}
     <section class="section">
       <h2>Aktuelle und kommende Termine</h2>
@@ -570,7 +572,23 @@ async function renderRoom(res) {
   bindQrDownloads();
   bindPosterButtons();
   bindMobileDisclosures();
+  bindCalendarJumps();
   bindRoomControls(res);
+}
+
+function calendarJumpButton(direction) {
+  const label = direction === 'end' ? '↓ Zum Tagesende' : '↑ Zum Kalenderanfang';
+  return `<div class="calendar-jump"><button type="button" class="btn" data-calendar-jump="${direction}">${label}</button></div>`;
+}
+
+function bindCalendarJumps() {
+  document.querySelectorAll('[data-calendar-jump]').forEach((button) => {
+    button.onclick = () => {
+      const grid = document.querySelector('.tg-mobile-fit');
+      const target = button.dataset.calendarJump === 'end' ? grid?.querySelector('.tg-axis > .tg-body') : grid;
+      if (target) target.scrollIntoView({ block: button.dataset.calendarJump === 'end' ? 'end' : 'start', behavior: 'auto' });
+    };
+  });
 }
 
 function timeGrid(range, bookings, resourceId) {
@@ -909,11 +927,14 @@ async function renderCombinedPlan() {
         </div>
         <p class="combined-print-period">${S.combinedRange === 'week' ? `Woche ${String(isoWeekNumber(range.days[0])).padStart(2, '0')}: ` : ''}${esc(dateLabel)}</p>
         <section class="combined-legend" aria-label="Farblegende"><h2>Farblegende</h2><ul>${legend || '<li>Keine Rubriken ausgewählt</li>'}</ul></section>
+        ${S.combinedRange === 'month' ? '' : calendarJumpButton('end')}
         ${S.combinedRange === 'month' ? planMonthGrid(range, S.bookings, false) : combinedTimeGrid(range, visible)}
+        ${S.combinedRange === 'month' ? '' : calendarJumpButton('start')}
       </section>
     </div>`;
 
   bindMobileDisclosures();
+  bindCalendarJumps();
   const defaultResourceId = () => visible[0]?.id || S.resources[0]?.id;
   const newButton = $('#combined-new');
   if (newButton) newButton.onclick = () => {
