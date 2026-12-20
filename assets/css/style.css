@@ -700,3 +700,47 @@ textarea.input { resize: vertical; }
 .mail-body-count { margin: .15rem 0 0; color: var(--muted); font-size: .8rem; text-align: right; }
 .mail-body-count.is-error { color: var(--danger); font-weight: 700; }
 .mail-series-preview-body { margin-top: .5rem; overflow-wrap: anywhere; }
+
+/* Kompakte Kalender- und Hauptnavigation auf dem Smartphone. */
+.header-menu { display: flex; align-items: center; justify-content: flex-end; flex: 1 1 auto; flex-wrap: wrap; gap: 1rem; }
+.mobile-menu-toggle, .mobile-disclosure-toggle { display: none; }
+.tg-day-button { width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.tg-day-button:hover { background: var(--primary-soft); }
+.combined-time-grid .tg-cols { grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); }
+@media screen and (max-width: 640px) {
+  .site-header { position: static; }
+  .topbar { min-height: 56px; flex-wrap: wrap; gap: .35rem .65rem; padding-top: .35rem; padding-bottom: .35rem; }
+  .brand { order: 2; width: auto; margin: 0 0 0 auto; justify-content: flex-end; }
+  .brand-logo { width: min(190px, 54vw); max-height: 44px; }
+  .mobile-menu-toggle { order: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 1.4rem; cursor: pointer; }
+  .header-menu { order: 3; display: none; flex: 0 0 100%; align-items: stretch; gap: .5rem; padding: .3rem 0 .6rem; }
+  .header-menu.is-mobile-open { display: flex; flex-direction: column; }
+  .header-menu .nav { width: 100%; flex-direction: column; gap: 0; }
+  .header-menu .nav a { display: block; min-height: 44px; padding: .6rem .5rem; }
+  .header-menu .auth { width: 100%; justify-content: flex-start; }
+  .main { padding-top: .75rem; }
+  .mobile-disclosure-toggle { display: inline-flex; }
+  .mobile-disclosure:not(.is-mobile-open) { display: none; }
+  .page-head .mobile-disclosure { flex-basis: 100%; }
+  .combined-filter .mobile-disclosure-toggle { width: 100%; }
+  .combined-filter .filter-box { margin-top: .35rem; }
+  .combined-legend { font-size: .75rem; }
+  .combined-legend h2 { font-size: .85rem; }
+  .combined-legend ul { gap: .15rem .5rem; }
+  .combined-legend li { font-size: .72rem; }
+  .cal-wrap, .combined-calendar-wrap { max-width: 100%; }
+  .tg-mobile-fit, .combined-time-grid.tg-mobile-fit { min-width: 0; width: 100%; }
+  .tg-mobile-fit .tg-axis { width: 43px; }
+  .tg-mobile-fit .tg-cols, .combined-time-grid.tg-mobile-fit .tg-cols { min-width: 0; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+  .tg-mobile-fit .tg-head { height: 48px; font-size: .74rem; line-height: 1.15; }
+  .tg-mobile-fit .tg-date { font-size: .72rem; }
+  .tg-mobile-fit .tg-month { display: none; }
+  .tg-mobile-fit .tg-label { font-size: .65rem; padding: 0 .15rem; }
+  .tg-mobile-fit .calendar-all-day-slot, .tg-mobile-fit .tg-all-day-axis { height: 55px; }
+  .tg-mobile-fit .calendar-all-day-slot { padding: .1rem; }
+  .tg-mobile-fit .calendar-all-day-slot .calendar-marker { padding: .1rem; border-left-width: 2px; font-size: .62rem; line-height: 1.15; }
+  .tg-mobile-fit .calendar-all-day-slot .calendar-marker-more { font-size: .58rem; }
+  .tg-mobile-fit .calendar-all-day-empty { visibility: hidden; }
+  .tg-mobile-fit .event { padding: 2px; border-left-width: 2px; border-radius: 3px; font-size: .62rem; line-height: 1.1; overflow-wrap: anywhere; }
+  .tg-mobile-fit .ev-time { font-size: .59rem; }
+}
