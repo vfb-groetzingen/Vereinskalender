@@ -1,0 +1,63 @@
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -890,14 +890,14 @@
+   const filters = resourceGroups.map(([title, list]) => list.length ? `<fieldset class="combined-filter-group"><legend>${title}</legend><ul class="check-list">${list.map((resource) => `<li><label class="check"><input type="checkbox" data-combined-resource="${esc(resource.id)}" ${S.hiddenRes.has(resource.id) ? '' : 'checked'}><span class="combined-color-swatch" style="--resource-color:${esc(resource.color || '#4a5568')}" aria-hidden="true"></span><span>${esc(resource.name)}</span></label></li>`).join('')}</ul></fieldset>` : '').join('');
+   const legend = visible.map((resource) => `<li><span class="combined-color-swatch" style="--resource-color:${esc(resource.color || '#4a5568')}" aria-hidden="true"></span>${esc(resource.name)}</li>`).join('');
+   app.innerHTML = `
+-    <header class="page-head combined-page-head"><div><p class="crumbs">Belegungsplan</p><h1>Gesamtbelegungsplan</h1><p class="muted">Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.</p></div>
+-      ${isEditor() ? '<button type="button" class="btn btn-primary mobile-disclosure-toggle" id="combined-new-mobile">Neuer Termin</button>' : ''}
+-      <button type="button" class="btn mobile-disclosure-toggle" data-mobile-toggle="combined-actions" aria-controls="combined-actions" aria-expanded="false">Weitere Aktionen</button>
++    <header class="page-head combined-page-head"><div><p class="crumbs">Belegungsplan</p><h1><span class="combined-title-full">Gesamtbelegungsplan</span><span class="combined-title-short">Gesamtplan</span></h1><p class="muted">Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.</p></div>
++      ${isEditor() ? '<button type="button" class="btn btn-primary mobile-disclosure-toggle combined-icon-button" id="combined-new-mobile" aria-label="Neuer Termin" title="Neuer Termin"><span aria-hidden="true">+</span></button>' : ''}
++      <button type="button" class="btn mobile-disclosure-toggle combined-filter-button" data-mobile-toggle="combined-filter-options" aria-controls="combined-filter-options" aria-expanded="${S.mobileFiltersOpen}">Rubriken</button>
++      <button type="button" class="btn mobile-disclosure-toggle combined-icon-button" data-mobile-toggle="combined-actions" aria-controls="combined-actions" aria-expanded="false" aria-label="Weitere Aktionen" title="Weitere Aktionen"><span aria-hidden="true">⋯</span></button>
+       <div id="combined-actions" class="page-actions combined-actions mobile-disclosure"><a class="btn btn-ghost" href="${BASE}/belegungsplan" data-link="/belegungsplan">Zum Belegungsplan</a><button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>${isEditor() ? '<button type="button" class="btn" id="combined-import">Spiele importieren</button>' : ''}${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}${isEditor() ? '<button type="button" class="btn btn-primary" id="combined-new">Neuer Termin</button>' : ''}<button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button></div>
+     </header>
+     <div class="combined-layout">
+       <aside class="sidebar combined-filter" aria-label="Angezeigte Rubriken">
+-        <button type="button" class="btn mobile-disclosure-toggle" data-mobile-toggle="combined-filter-options" aria-controls="combined-filter-options" aria-expanded="${S.mobileFiltersOpen}">Rubriken auswählen</button>
+         <section id="combined-filter-options" class="filter-box mobile-disclosure ${S.mobileFiltersOpen ? 'is-mobile-open' : ''}"><h2>Rubriken auswählen</h2><div class="filter-actions"><button type="button" class="link-btn" id="combined-show-all">Alle einblenden</button><button type="button" class="link-btn" id="combined-hide-all">Alle ausblenden</button></div>${filters || '<p class="muted">Keine Ressourcen vorhanden.</p>'}</section>
+       </aside>
+       <section class="combined-main">
+--- a/assets/css/style.css
++++ b/assets/css/style.css
+@@ -744,3 +744,39 @@
+   .tg-mobile-fit .event { padding: 2px; border-left-width: 2px; border-radius: 3px; font-size: .62rem; line-height: 1.1; overflow-wrap: anywhere; }
+   .tg-mobile-fit .ev-time { font-size: .59rem; }
+ }
++
++/* Gesamtplan am Handy: Raster sofort sichtbar, auch mit älterem Mobile-CSS. */
++.combined-title-short { display: none; }
++@media screen and (max-width: 640px) {
++  /* Frühere Handy-Ansichten blendeten diese Raster per !important aus. */
++  body.combined-plan-active #app .combined-calendar-wrap,
++  body #app .cal-wrap { display: block !important; }
++  body.combined-plan-active #app .mobile-agenda-view { display: none !important; }
++  body.combined-plan-active .main { padding: .3rem .35rem 1rem; }
++  body.combined-plan-active .combined-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .35rem; }
++  body.combined-plan-active .combined-page-head > div:first-child { flex: 1 1 0; min-width: 0; }
++  body.combined-plan-active .combined-page-head .crumbs,
++  body.combined-plan-active .combined-page-head > div:first-child > .muted { display: none; }
++  body.combined-plan-active .combined-page-head h1 { margin: 0; font-size: 1.05rem; line-height: 1.15; }
++  body.combined-plan-active .combined-title-full { display: none; }
++  body.combined-plan-active .combined-title-short { display: inline; }
++  body.combined-plan-active .combined-page-head > .combined-icon-button { flex: 0 0 44px; min-width: 44px; padding: 0; font-size: 1.35rem; }
++  body.combined-plan-active .combined-page-head > .combined-filter-button { flex: 0 0 auto; padding: .35rem .5rem; font-size: .8rem; }
++  body.combined-plan-active .combined-page-head > .combined-actions { flex: 0 0 100%; }
++  body.combined-plan-active .combined-filter { display: block; margin: 0; }
++  body.combined-plan-active .combined-filter .filter-box { margin: 0 0 .4rem; }
++  /* Die Farblegende ist in der Rubrikenauswahl mit denselben Farbfeldern enthalten. */
++  body.combined-plan-active .combined-legend { display: none; }
++  body.combined-plan-active .combined-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem; padding: .3rem; margin: 0 0 .35rem; }
++  body.combined-plan-active .combined-main .combined-toolbar > .btn-group { width: auto; min-width: 0; flex: none; }
++  body.combined-plan-active .combined-toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; justify-self: start; }
++  body.combined-plan-active .combined-toolbar .date-pick { grid-column: 2; grid-row: 1; width: auto; min-width: 0; }
++  body.combined-plan-active .combined-toolbar .date-pick .input { width: 8.5rem; max-width: 100%; min-width: 0; min-height: 40px; padding: .25rem; font-size: 16px; }
++  body.combined-plan-active .combined-toolbar .range-label { grid-column: 1; grid-row: 2; order: initial; min-width: 0; font-size: .73rem; line-height: 1.15; }
++  body.combined-plan-active .combined-toolbar > .btn-group:last-child { grid-column: 2; grid-row: 2; justify-self: end; }
++  body.combined-plan-active .combined-main .combined-toolbar > .btn-group .btn { flex: 0 0 auto; min-width: 0; min-height: 40px; padding: .3rem .45rem; font-size: .78rem; white-space: nowrap; }
++  body.combined-plan-active .combined-calendar-wrap { border-radius: 0; box-shadow: none; }
++  body.combined-plan-active .combined-time-grid .tg-head { height: 48px; }
++  body.combined-plan-active .combined-time-grid .calendar-all-day-slot,
++  body.combined-plan-active .combined-time-grid .tg-all-day-axis { height: 55px; }
++}
