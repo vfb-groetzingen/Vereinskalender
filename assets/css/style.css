@@ -707,7 +707,8 @@ textarea.input { resize: vertical; }
 .tg-day-button { width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .tg-day-button:hover { background: var(--primary-soft); }
 .combined-time-grid .tg-cols { grid-template-columns: repeat(var(--cols), minmax(110px, 1fr)); }
-@media screen and (max-width: 640px) {
+@media screen and (max-width: 640px),
+       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
   .site-header { position: static; }
   .topbar { min-height: 56px; flex-wrap: wrap; gap: .35rem .65rem; padding-top: .35rem; padding-bottom: .35rem; }
   .brand { order: 2; width: auto; margin: 0 0 0 auto; justify-content: flex-end; }
@@ -747,7 +748,8 @@ textarea.input { resize: vertical; }
 
 /* Gesamtplan am Handy: Raster sofort sichtbar, auch mit älterem Mobile-CSS. */
 .combined-title-short { display: none; }
-@media screen and (max-width: 640px) {
+@media screen and (max-width: 640px),
+       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
   /* Frühere Handy-Ansichten blendeten diese Raster per !important aus. */
   body.combined-plan-active #app .combined-calendar-wrap,
   body #app .cal-wrap { display: block !important; }
@@ -779,4 +781,43 @@ textarea.input { resize: vertical; }
   body.combined-plan-active .combined-time-grid .tg-head { height: 48px; }
   body.combined-plan-active .combined-time-grid .calendar-all-day-slot,
   body.combined-plan-active .combined-time-grid .tg-all-day-axis { height: 55px; }
+}
+
+/* Schnelle Navigation ohne weitere, verschachtelte Scrollfläche. */
+.calendar-jump { display: none; }
+@media screen and (max-width: 640px),
+       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  .cal-wrap.time-grid-wrap, .combined-main .combined-calendar-wrap { overflow: visible; }
+  .calendar-jump { display: flex; justify-content: flex-end; margin: .15rem 0; }
+  .calendar-jump .btn { min-height: 40px; padding: .25rem .55rem; font-size: .78rem; }
+}
+
+/* Querformat: Kopf und Werkzeugleiste belegen möglichst wenig Höhe. */
+@media screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  .topbar { min-height: 48px; padding-top: .15rem; padding-bottom: .15rem; }
+  .brand-logo { max-height: 40px; }
+  body.combined-plan-active .combined-toolbar { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  body.combined-plan-active .combined-toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; }
+  body.combined-plan-active .combined-toolbar .range-label { grid-column: 2; grid-row: 1; min-width: 0; text-align: center; }
+  body.combined-plan-active .combined-toolbar .date-pick { grid-column: 3; grid-row: 1; }
+  body.combined-plan-active .combined-toolbar > .btn-group:last-child { grid-column: 4; grid-row: 1; }
+  body.combined-plan-active .combined-time-grid .calendar-all-day-slot,
+  body.combined-plan-active .combined-time-grid .tg-all-day-axis { height: 45px; }
+  .room-page-head { align-items: center; gap: .35rem; margin-bottom: .35rem; }
+  .room-page-head > div:first-child { flex: 1 1 0; min-width: 0; }
+  .room-page-head > div:first-child > .muted, #app > .crumbs { display: none; }
+  .room-page-head h1 { margin: 0; font-size: 1rem; }
+  .room-page-head > .mobile-disclosure-toggle { flex: 0 0 auto; padding: .3rem .55rem; font-size: .8rem; }
+  .room-toolbar { flex-wrap: nowrap; gap: .35rem; padding: .3rem; margin-bottom: .35rem; }
+  .room-toolbar > .range-label { flex: 1 1 auto; min-width: 0; text-align: center; font-size: .75rem; }
+  .room-toolbar .btn { min-height: 40px; padding: .3rem .55rem; font-size: .8rem; }
+}
+@media screen and (orientation: landscape) and (max-width: 640px) and (max-height: 500px) {
+  body.combined-plan-active .combined-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  body.combined-plan-active .combined-toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; }
+  body.combined-plan-active .combined-toolbar .date-pick { grid-column: 2; grid-row: 1; }
+  body.combined-plan-active .combined-toolbar .range-label { grid-column: 1; grid-row: 2; text-align: left; }
+  body.combined-plan-active .combined-toolbar > .btn-group:last-child { grid-column: 2; grid-row: 2; }
+  .room-toolbar { flex-wrap: wrap; }
+  .room-toolbar > .range-label { flex: 1 1 100%; order: -1; text-align: left; }
 }
