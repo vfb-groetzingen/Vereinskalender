@@ -585,8 +585,18 @@ function bindCalendarJumps() {
   document.querySelectorAll('[data-calendar-jump]').forEach((button) => {
     button.onclick = () => {
       const grid = document.querySelector('.tg-mobile-fit');
-      const target = button.dataset.calendarJump === 'end' ? grid?.querySelector('.tg-axis > .tg-body') : grid;
-      if (target) target.scrollIntoView({ block: button.dataset.calendarJump === 'end' ? 'end' : 'start', behavior: 'auto' });
+      if (button.dataset.calendarJump === 'end') {
+        const end = grid?.querySelector('.tg-axis > .tg-body');
+        if (end) end.scrollIntoView({ block: 'end', behavior: 'auto' });
+        return;
+      }
+      // Scroll the page itself, not the tall grid element; Safari may otherwise
+      // align a nested scroll area instead of the visible calendar controls.
+      const start = document.querySelector('.combined-toolbar, .room-toolbar') || grid;
+      if (!start) return;
+      const currentY = window.scrollY ?? window.pageYOffset ?? 0;
+      const top = Math.max(0, Math.round(start.getBoundingClientRect().top + currentY));
+      window.scrollTo(0, top);
     };
   });
 }
