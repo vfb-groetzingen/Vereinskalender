@@ -590,13 +590,10 @@ function bindCalendarJumps() {
         if (end) end.scrollIntoView({ block: 'end', behavior: 'auto' });
         return;
       }
-      // Scroll the page itself, not the tall grid element; Safari may otherwise
-      // align a nested scroll area instead of the visible calendar controls.
-      const start = document.querySelector('.combined-toolbar, .room-toolbar') || grid;
-      if (!start) return;
-      const currentY = window.scrollY ?? window.pageYOffset ?? 0;
-      const top = Math.max(0, Math.round(start.getBoundingClientRect().top + currentY));
-      window.scrollTo(0, top);
+      // Target the small, existing top button rather than the tall time grid.
+      // Like the working end jump, scrollIntoView can move a scrollable ancestor.
+      const start = document.querySelector('[data-calendar-jump="end"]');
+      if (start) start.scrollIntoView({ block: 'start', behavior: 'auto' });
     };
   });
 }
