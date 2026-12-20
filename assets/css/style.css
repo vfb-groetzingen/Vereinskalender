@@ -784,7 +784,7 @@ textarea.input { resize: vertical; }
 }
 
 /* Schnelle Navigation ohne weitere, verschachtelte Scrollfläche. */
-.calendar-jump { display: none; }
+.calendar-jump { display: none; position: relative; z-index: 2; }
 @media screen and (max-width: 640px),
        screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
   .cal-wrap.time-grid-wrap, .combined-main .combined-calendar-wrap { overflow: visible; }
