@@ -39,6 +39,7 @@ const S = {
   planAnchor: new Date(),
   combinedRange: 'week',
   combinedAnchor: new Date(),
+  mobileFiltersOpen: false,
   hiddenRes: new Set(),
   catFilter: '',
   notice: null,
@@ -198,6 +199,8 @@ function renderHeader() {
   $('#header').innerHTML = `
     <div class="wrap topbar">
       <a class="brand" href="${HOME}" data-link="/" aria-label="Zur Startseite"><img class="brand-logo" src="${esc(LOGO_URL)}" alt="VfB 04 Grötzingen e. V. – Hier ist Sport daheim"></a>
+      <button type="button" class="mobile-menu-toggle" aria-controls="header-menu" aria-expanded="false" aria-label="Menü öffnen"><span aria-hidden="true">☰</span></button>
+      <div class="header-menu" id="header-menu">
       <nav class="nav" aria-label="Hauptnavigation">
         <a href="${HOME}" data-link="/">Start</a>
         <a href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt" aria-label="Gesamtbelegungsplan">Gesamtbelegungsplan</a>
@@ -207,7 +210,23 @@ function renderHeader() {
         ${adminLink}
       </nav>
       <div class="auth">${demo}${who}${passwordBtn}${authBtn}</div>
+      </div>
     </div>`;
+  const menuButton = $('.mobile-menu-toggle');
+  const menu = $('#header-menu');
+  menuButton.addEventListener('click', () => {
+    const open = menu.classList.toggle('is-mobile-open');
+    menuButton.setAttribute('aria-expanded', String(open));
+    menuButton.setAttribute('aria-label', open ? 'Menü schließen' : 'Menü öffnen');
+  });
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && menu.classList.contains('is-mobile-open')) {
+      menu.classList.remove('is-mobile-open');
+      menuButton.setAttribute('aria-expanded', 'false');
+      menuButton.setAttribute('aria-label', 'Menü öffnen');
+      menuButton.focus();
+    }
+  });
   const li = $('#btn-login'); if (li) li.addEventListener('click', openLogin);
   const pw = $('#btn-password'); if (pw) pw.addEventListener('click', () => openPasswordDialog({ title: 'Passwort ändern' }));
   const lo = $('#btn-logout'); if (lo) lo.addEventListener('click', async () => { stopPresenceHeartbeat(); await s.signOut(); setNotice('ok', 'Sie sind abgemeldet.'); render(); });
@@ -517,7 +536,9 @@ async function renderRoom(res) {
         <h1><span class="chip chip-lg" style="background:${esc(res.color)}" aria-hidden="true"></span>${esc(res.name)}</h1>
         <p class="muted">${res.type === 'raum' ? 'Raum' : 'Platz'} · Direktlink: <a href="${roomUrl(res.slug)}" data-link="/raeume/${esc(res.slug)}">${esc(roomUrl(res.slug))}</a></p>
       </div>
-      <div class="page-actions">
+      ${isEditor() ? '<button type="button" class="btn btn-primary mobile-disclosure-toggle" id="btn-new-mobile">Neuer Termin</button>' : ''}
+      <button type="button" class="btn mobile-disclosure-toggle" data-mobile-toggle="room-actions" aria-controls="room-actions" aria-expanded="false">Weitere Aktionen</button>
+      <div class="page-actions mobile-disclosure" id="room-actions">
         <button type="button" class="btn btn-ghost" data-poster-slug="${esc(res.slug)}" disabled aria-label="QR-Plakat für ${esc(res.name)} drucken">QR-Plakat drucken</button>
         <span class="qr-downloads" data-qr-downloads="${esc(res.slug)}"><a class="btn btn-ghost" data-qr-svg href="#" download="qr-${esc(res.slug)}.svg">QR SVG laden</a><a class="btn btn-ghost" data-qr-png href="#" download="qr-${esc(res.slug)}.png">QR PNG laden</a><span class="hint" data-qr-error role="status" hidden></span></span>
         <button type="button" class="btn btn-ghost" data-copy="${esc(roomAbsoluteUrl(res.slug))}">Link kopieren</button>
@@ -548,6 +569,7 @@ async function renderRoom(res) {
   bindCopy();
   bindQrDownloads();
   bindPosterButtons();
+  bindMobileDisclosures();
   bindRoomControls(res);
 }
 
@@ -570,13 +592,13 @@ function timeGrid(range, bookings, resourceId) {
         <span class="ev-title">${seriesMark(b)}${esc(b.title)}</span></button>`;
     }).join('');
     return `<div class="tg-col ${isToday ? 'is-today' : ''}" data-date="${L.ymd(d)}" role="group" aria-label="${esc(dayLong(d))}">
-      <div class="tg-head"><span class="tg-dow">${esc(dayName(d))}</span><span class="tg-date">${d.getDate()}.${d.getMonth() + 1}.</span></div>
+      <button type="button" class="tg-head tg-day-button" data-goto="${L.ymd(d)}" aria-label="${esc(dayLong(d))} in Tagesansicht öffnen"><span class="tg-dow">${esc(dayName(d))}</span><span class="tg-date">${d.getDate()}.${d.getMonth() + 1}.</span></button>
       <div class="calendar-all-day-slot" aria-label="${dayMarkers.length} ganztägige Ereignisse">${calendarEventMarkerList(dayMarkers) || '<span class="calendar-all-day-empty">–</span>'}</div>
       <div class="tg-body" style="height:${height}px">${hours.map((h) => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${evs}</div>
     </div>`;
   }).join('');
-  return `<div class="tg" style="--cols:${colW}">
-    <div class="tg-axis" aria-hidden="true"><div class="tg-head"></div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((h) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(h).padStart(2, '0')}:00</div>`).join('')}</div></div>
+  return `<div class="tg tg-mobile-fit" style="--cols:${colW}">
+    <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">${S.roomView === 'week' ? `W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}` : ''}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((h) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(h).padStart(2, '0')}:00</div>`).join('')}</div></div>
     <div class="tg-cols">${cols}</div>
   </div>`;
 }
@@ -664,6 +686,18 @@ function bindCalendarCreate(selector, resolveOptions) {
   });
 }
 
+function bindMobileDisclosures() {
+  document.querySelectorAll('[data-mobile-toggle]').forEach((button) => {
+    const panel = document.getElementById(button.dataset.mobileToggle);
+    if (!panel) return;
+    button.onclick = () => {
+      const open = panel.classList.toggle('is-mobile-open');
+      button.setAttribute('aria-expanded', String(open));
+      if (panel.id === 'combined-filter-options') S.mobileFiltersOpen = open;
+    };
+  });
+}
+
 function bindRoomControls(res) {
   const shift = (n) => {
     const a = S.roomAnchor;
@@ -691,6 +725,7 @@ function bindRoomControls(res) {
     resource_id: res.id, date: L.parseISODate(cell.dataset.date), startTime: '17:00'
   }));
   const nb = $('#btn-new'); if (nb) nb.onclick = () => openBookingForm({ resource_id: res.id, date: S.roomAnchor });
+  const nbMobile = $('#btn-new-mobile'); if (nbMobile) nbMobile.onclick = () => openBookingForm({ resource_id: res.id, date: S.roomAnchor });
   const ib = $('#btn-import-room'); if (ib) ib.onclick = () => openImport(res);
 }
 
@@ -832,14 +867,14 @@ function combinedTimeGrid(range, resources) {
     }).join('');
     const isToday = day.toDateString() === new Date().toDateString();
     return `<div class="tg-col ${isToday ? 'is-today' : ''}" role="group" aria-label="${esc(dayLong(day))}">
-      <div class="tg-head"><span class="tg-dow">${esc(dayName(day))}</span><span class="tg-date">${day.getDate()}. ${esc(day.toLocaleDateString('de-DE', { month: 'short' }))}</span></div>
+      <button type="button" class="tg-head tg-day-button" data-plan-goto="${L.ymd(day)}" aria-label="${esc(dayLong(day))} in Tagesansicht öffnen"><span class="tg-dow">${esc(dayName(day))}</span><span class="tg-date">${day.getDate()}. <span class="tg-month">${esc(day.toLocaleDateString('de-DE', { month: 'short' }))}</span></span></button>
       <div class="calendar-all-day-slot" aria-label="${dayMarkers.length} ganztägige Ereignisse">${markerHtml || '<span class="calendar-all-day-empty">–</span>'}</div>
       <div class="tg-body" data-date="${L.ymd(day)}" style="height:${height}px">${hours.map(() => `<div class="tg-hour" style="height:${HOUR_PX}px"></div>`).join('')}${events}</div>
     </div>`;
   }).join('');
-  return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid" style="--cols:${range.days.length}">
+  return `<div class="combined-calendar-wrap"><div class="tg combined-time-grid tg-mobile-fit" style="--cols:${range.days.length}">
     <div class="tg-axis" aria-hidden="true"><div class="tg-head combined-week-number">W${String(isoWeekNumber(range.days[0])).padStart(2, '0')}</div><div class="tg-all-day-axis">Ganztägig</div><div class="tg-body" style="height:${height}px">${hours.map((hour) => `<div class="tg-label" style="height:${HOUR_PX}px">${String(hour).padStart(2, '0')}:00</div>`).join('')}</div></div>
-    <div class="tg-cols" style="grid-template-columns:repeat(${range.days.length},minmax(110px,1fr))">${cols}</div>
+    <div class="tg-cols">${cols}</div>
   </div>${bookings.length || calendarMarkers.length ? '' : '<p class="combined-no-bookings">Keine Termine im gewählten Zeitraum für die ausgewählten Rubriken.</p>'}</div>`;
 }
 
@@ -856,11 +891,14 @@ async function renderCombinedPlan() {
   const legend = visible.map((resource) => `<li><span class="combined-color-swatch" style="--resource-color:${esc(resource.color || '#4a5568')}" aria-hidden="true"></span>${esc(resource.name)}</li>`).join('');
   app.innerHTML = `
     <header class="page-head combined-page-head"><div><p class="crumbs">Belegungsplan</p><h1>Gesamtbelegungsplan</h1><p class="muted">Alle ausgewählten Räume und Plätze gemeinsam in der gewählten Ansicht. Ereignisse erscheinen ganztägig, ohne Buchungen zu blockieren.</p></div>
-      <div class="page-actions combined-actions"><a class="btn btn-ghost" href="${BASE}/belegungsplan" data-link="/belegungsplan">Zum Belegungsplan</a><button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>${isEditor() ? '<button type="button" class="btn" id="combined-import">Spiele importieren</button>' : ''}${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}${isEditor() ? '<button type="button" class="btn btn-primary" id="combined-new">Neuer Termin</button>' : ''}<button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button></div>
+      ${isEditor() ? '<button type="button" class="btn btn-primary mobile-disclosure-toggle" id="combined-new-mobile">Neuer Termin</button>' : ''}
+      <button type="button" class="btn mobile-disclosure-toggle" data-mobile-toggle="combined-actions" aria-controls="combined-actions" aria-expanded="false">Weitere Aktionen</button>
+      <div id="combined-actions" class="page-actions combined-actions mobile-disclosure"><a class="btn btn-ghost" href="${BASE}/belegungsplan" data-link="/belegungsplan">Zum Belegungsplan</a><button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>${isEditor() ? '<button type="button" class="btn" id="combined-import">Spiele importieren</button>' : ''}${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}${isEditor() ? '<button type="button" class="btn btn-primary" id="combined-new">Neuer Termin</button>' : ''}<button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button></div>
     </header>
     <div class="combined-layout">
       <aside class="sidebar combined-filter" aria-label="Angezeigte Rubriken">
-        <section class="filter-box"><h2>Rubriken auswählen</h2><div class="filter-actions"><button type="button" class="link-btn" id="combined-show-all">Alle einblenden</button><button type="button" class="link-btn" id="combined-hide-all">Alle ausblenden</button></div>${filters || '<p class="muted">Keine Ressourcen vorhanden.</p>'}</section>
+        <button type="button" class="btn mobile-disclosure-toggle" data-mobile-toggle="combined-filter-options" aria-controls="combined-filter-options" aria-expanded="${S.mobileFiltersOpen}">Rubriken auswählen</button>
+        <section id="combined-filter-options" class="filter-box mobile-disclosure ${S.mobileFiltersOpen ? 'is-mobile-open' : ''}"><h2>Rubriken auswählen</h2><div class="filter-actions"><button type="button" class="link-btn" id="combined-show-all">Alle einblenden</button><button type="button" class="link-btn" id="combined-hide-all">Alle ausblenden</button></div>${filters || '<p class="muted">Keine Ressourcen vorhanden.</p>'}</section>
       </aside>
       <section class="combined-main">
         <div class="toolbar combined-toolbar" role="toolbar" aria-label="Zeitraum steuern">
@@ -875,6 +913,7 @@ async function renderCombinedPlan() {
       </section>
     </div>`;
 
+  bindMobileDisclosures();
   const defaultResourceId = () => visible[0]?.id || S.resources[0]?.id;
   const newButton = $('#combined-new');
   if (newButton) newButton.onclick = () => {
@@ -882,6 +921,8 @@ async function renderCombinedPlan() {
     if (!resource_id) return setNotice('error', 'Bitte zuerst eine Ressource anlegen.');
     openBookingForm({ resource_id, date: S.combinedAnchor, startTime: '17:00' });
   };
+  const newMobile = $('#combined-new-mobile');
+  if (newMobile) newMobile.onclick = () => newButton?.click();
   const combinedImport = $('#combined-import');
   if (combinedImport) combinedImport.onclick = () => openImport(null);
   bindCalendarCreate('.combined-time-grid .tg-body[data-date]', (event, body) => ({
