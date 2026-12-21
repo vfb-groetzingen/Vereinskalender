@@ -1,0 +1,134 @@
+--- a/assets/css/style.css
++++ b/assets/css/style.css
+@@ -821,3 +821,47 @@
+   .room-toolbar { flex-wrap: wrap; }
+   .room-toolbar > .range-label { flex: 1 1 100%; order: -1; text-align: left; }
+ }
++
++/* Erinnerungen, Ereignisse und Belegungsplan auf kleinen und flachen Bildschirmen. */
++.annual-date-button { border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: .85rem; font-weight: 700; padding: .2rem .3rem; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
++.annual-date-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
++@media screen and (max-width: 640px),
++       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
++  /* Höhere Spezifität für die ggf. nachgeladene mobile Eingabeoptimierung. */
++  body #app .annual-section .annual-calendar { display: grid; }
++  body #app .plan-main .week-board,
++  body #app .plan-main .timeline,
++  body #app .plan-main .plan-month-grid { display: block !important; }
++  #app .plan-main .week-board, #app .plan-main .timeline { max-width: 100%; overflow: auto; }
++  /* Monat mit fester Lesebreite innerhalb seiner eigenen Wischfläche. */
++  #app .plan-main .plan-month-grid, #app .combined-main .plan-month-grid { min-width: 0; max-width: 100%; overflow-x: auto; }
++  #app .plan-month-grid .mg-head, #app .plan-month-grid .mg-grid { min-width: 640px; }
++  #app .annual-hero { align-items: center; gap: .35rem .5rem; margin-bottom: .35rem; }
++  #app .annual-hero > div:first-child { flex: 1 1 auto; min-width: 0; }
++  #app .annual-hero > div:first-child > p { display: none; }
++  #app .annual-hero h1 { margin: 0; font-size: 1.05rem; line-height: 1.2; }
++  #app .annual-hero-actions { width: auto; gap: .35rem; }
++  #app .annual-hero-actions .btn { flex: 1 1 auto; min-height: 40px; padding: .3rem .5rem; font-size: .8rem; }
++  #app .annual-section { padding: .45rem; }
++  #app .annual-toolbar { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; gap: .25rem; margin-bottom: .4rem; }
++  #app .annual-toolbar > .btn { min-width: 40px; min-height: 40px; padding: .25rem .4rem; }
++  #app .annual-toolbar h2 { grid-column: 1 / 4; grid-row: 2; order: initial; min-width: 0; margin: 0; font-size: .85rem; line-height: 1.2; }
++  #app .annual-toolbar .date-pick { grid-column: 4 / 6; grid-row: 1; min-width: 0; justify-self: end; }
++  #app .annual-toolbar .date-pick .input { box-sizing: border-box; width: min(100%, 9.5rem); min-width: 0; min-height: 40px; padding: .25rem; font-size: 16px; }
++  #app .annual-toolbar .btn-group { grid-column: 4 / 6; grid-row: 2; justify-self: end; }
++  #app .annual-toolbar .btn-group .btn { min-height: 40px; min-width: 0; padding: .25rem .4rem; font-size: .8rem; }
++  body #app .annual-section > .hint { display: block; margin: .2rem 0 .4rem; font-size: .75rem; }
++  #app .annual-weekday { padding: .3rem .1rem; font-size: .72rem; }
++  #app .annual-day, #app .annual-range-calendar .annual-day { min-height: 4.5rem; padding: .15rem; }
++  #app .annual-date-button { min-width: 32px; min-height: 32px; margin: 0; padding: .15rem; font-size: .74rem; }
++  #app .annual-event-chip { width: 100%; min-width: 0; padding: .25rem .15rem; font-size: .68rem; }
++  #app .annual-event-list .link-btn { min-height: 40px; text-align: left; }
++}
++/* Der Formularbereich bleibt auch bei niedriger Höhe scrollbar. */
++@media screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
++  #annual-event-dialog { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
++  #annual-event-dialog .dialog-inner { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
++  #annual-event-dialog .dialog-head { flex: 0 0 auto; min-height: 0; padding: .45rem .75rem; }
++  #annual-event-dialog .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; -webkit-overflow-scrolling: touch; }
++  #annual-event-dialog .dialog-actions { position: sticky; bottom: 0; z-index: 5; padding: .45rem .75rem; background: var(--surface); border-top: 1px solid var(--border); }
++}
+--- a/assets/js/annual-events.js
++++ b/assets/js/annual-events.js
+@@ -159,6 +159,17 @@
+     if (requestedEvent) openEventForm(app, store, setNotice, requestedEvent);
+     else setNotice('error', 'Dieses Ereignis ist nicht mehr im Ereigniskalender vorhanden.');
+   }
++}
++
++function bindAnnualDateButtons(app, store, setNotice) {
++  app.querySelectorAll('[data-annual-date]').forEach((button) => {
++    button.onclick = () => {
++      const [year, month, day] = button.dataset.annualDate.split('-').map(Number);
++      monthCursor = new Date(year, month - 1, day);
++      annualView = 'day';
++      drawCalendar(app, store, setNotice);
++    };
++  });
+ }
+ 
+ function drawAnnualRangeView(app, store, setNotice) {
+@@ -175,7 +186,7 @@
+   }).filter(Boolean);
+   const cells = days.map((day, i) => {
+     const isToday = keys[i] === todayKey;
+-    return `<div class="annual-day ${isToday ? 'is-today' : ''}" data-date="${keys[i]}"><span class="annual-day-number">${day.getDate()}.${day.getMonth() + 1}.</span>${visible.filter(({ range }) => range.start <= keys[i] && range.end >= keys[i]).map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`;
++    return `<div class="annual-day ${isToday ? 'is-today' : ''}" data-date="${keys[i]}"><button type="button" class="annual-day-number annual-date-button" data-annual-date="${keys[i]}" aria-label="${esc(day.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))} in Tagesansicht öffnen">${day.getDate()}.${day.getMonth() + 1}.</button>${visible.filter(({ range }) => range.start <= keys[i] && range.end >= keys[i]).map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`;
+   }).join('');
+   const title = annualView === 'day' ? start.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }) : `${days[0].toLocaleDateString('de-DE')} – ${days[6].toLocaleDateString('de-DE')}`;
+   const inputDate = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-${String(monthCursor.getDate()).padStart(2, '0')}`;
+@@ -185,8 +196,12 @@
+   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-date').onchange = (e) => { if (!e.target.value) return; monthCursor = new Date(`${e.target.value}T00:00:00`); drawCalendar(app, store, setNotice); };
+   app.querySelectorAll('[data-annual-view]').forEach((b) => b.onclick = () => { annualView = b.dataset.annualView; if (annualView === 'month') monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1); drawCalendar(app, store, setNotice); });
+-  app.querySelector('#annual-reminder-new').onclick = () => openEventForm(app, store, setNotice, null, null, true);
+-  app.querySelector('#annual-new').onclick = () => openEventForm(app, store, setNotice, null);
++  bindAnnualDateButtons(app, store, setNotice);
++  app.querySelector('#annual-reminder-new').onclick = () => annualView === 'day'
++    ? openEventForm(app, store, setNotice, null, { month: monthCursor.getMonth() + 1, day: monthCursor.getDate() }, true)
++    : openEventForm(app, store, setNotice, null, null, true);
++  app.querySelector('#annual-new').onclick = () => openEventForm(app, store, setNotice, null,
++    annualView === 'day' ? { month: monthCursor.getMonth() + 1, day: monthCursor.getDate() } : null);
+   app.querySelectorAll('[data-edit-event]').forEach((b) => b.onclick = () => openEventForm(app, store, setNotice, currentEvents.find((e) => e.id === b.dataset.editEvent)));
+   app.querySelector('#annual-errors-refresh').onclick = () => loadErrorLog(app, store); loadErrorLog(app, store);
+ }
+@@ -212,14 +227,14 @@
+     const dateStr = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+     const events = monthEvents.filter(({ range }) => range.start <= dateStr && range.end >= dateStr);
+     const isToday = dateStr === todayKey;
+-    cells.push(`<div class="annual-day ${isToday ? 'is-today' : ''}" data-month="${monthCursor.getMonth() + 1}" data-day="${day}"><span class="annual-day-number">${day}</span>${events.map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`);
++    cells.push(`<div class="annual-day ${isToday ? 'is-today' : ''}" data-month="${monthCursor.getMonth() + 1}" data-day="${day}"><button type="button" class="annual-day-number annual-date-button" data-annual-date="${dateStr}" aria-label="${day}.${monthCursor.getMonth() + 1}.${monthCursor.getFullYear()} in Tagesansicht öffnen">${day}</button>${events.map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`);
+   }
+   app.innerHTML = `
+     <section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div>
+       <div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section>
+     <section class="section annual-section">
+       <div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(monthName(monthCursor))}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-01"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day', 'week', 'month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div>
+-      <p class="hint">Doppelklick oder Rechtsklick auf einen Tag legt dort ein neues Ereignis an.</p>
++      <p class="hint">Datum auswählen für die Tagesansicht. Doppelklick oder Rechtsklick auf ein freies Datumsfeld legt dort ein Ereignis an.</p>
+       <div class="annual-calendar" role="grid" aria-label="Kalender für ${esc(monthName(monthCursor))}">
+         ${['Mo','Di','Mi','Do','Fr','Sa','So'].map((day) => `<div class="annual-weekday" role="columnheader">${day}</div>`).join('')}
+         ${cells.join('')}
+@@ -235,15 +250,19 @@
+   app.querySelector('#annual-next').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() + 1); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(new Date().getFullYear(), new Date().getMonth(), 1); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-date').onchange = (e) => { if (!e.target.value) return; const d = new Date(`${e.target.value}T00:00:00`); monthCursor = new Date(d.getFullYear(), d.getMonth(), 1); drawCalendar(app, store, setNotice); };
+-  app.querySelector('#annual-reminder-new').onclick = () => openEventForm(app, store, setNotice, null, null, true);
+-  app.querySelector('#annual-new').onclick = () => openEventForm(app, store, setNotice, null);
++  bindAnnualDateButtons(app, store, setNotice);
++  app.querySelector('#annual-reminder-new').onclick = () => annualView === 'day'
++    ? openEventForm(app, store, setNotice, null, { month: monthCursor.getMonth() + 1, day: monthCursor.getDate() }, true)
++    : openEventForm(app, store, setNotice, null, null, true);
++  app.querySelector('#annual-new').onclick = () => openEventForm(app, store, setNotice, null,
++    annualView === 'day' ? { month: monthCursor.getMonth() + 1, day: monthCursor.getDate() } : null);
+   app.querySelectorAll('[data-edit-event]').forEach((button) => button.onclick = () => openEventForm(app, store, setNotice, currentEvents.find((event) => event.id === button.dataset.editEvent)));
+   app.querySelector('#annual-errors-refresh').onclick = () => loadErrorLog(app, store);
+   app.querySelectorAll('[data-annual-view]').forEach((b) => b.onclick = () => { annualView = b.dataset.annualView; if (annualView === 'month') monthCursor = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1); drawCalendar(app, store, setNotice); });
+   loadErrorLog(app, store);
+   const calendar = app.querySelector('.annual-calendar');
+   const createFromCell = (event) => {
+-    if (event.target.closest('[data-edit-event]')) return;
++    if (event.target.closest('[data-edit-event], [data-annual-date]')) return;
+     const cell = event.target.closest('.annual-day[data-month][data-day]');
+     if (!cell) return;
+     event.preventDefault();
