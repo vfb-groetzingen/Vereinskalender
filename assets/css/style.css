@@ -821,3 +821,47 @@ textarea.input { resize: vertical; }
   .room-toolbar { flex-wrap: wrap; }
   .room-toolbar > .range-label { flex: 1 1 100%; order: -1; text-align: left; }
 }
+
+/* Erinnerungen, Ereignisse und Belegungsplan auf kleinen und flachen Bildschirmen. */
+.annual-date-button { border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: .85rem; font-weight: 700; padding: .2rem .3rem; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.annual-date-button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media screen and (max-width: 640px),
+       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  /* Höhere Spezifität für die ggf. nachgeladene mobile Eingabeoptimierung. */
+  body #app .annual-section .annual-calendar { display: grid; }
+  body #app .plan-main .week-board,
+  body #app .plan-main .timeline,
+  body #app .plan-main .plan-month-grid { display: block !important; }
+  #app .plan-main .week-board, #app .plan-main .timeline { max-width: 100%; overflow: auto; }
+  /* Monat mit fester Lesebreite innerhalb seiner eigenen Wischfläche. */
+  #app .plan-main .plan-month-grid, #app .combined-main .plan-month-grid { min-width: 0; max-width: 100%; overflow-x: auto; }
+  #app .plan-month-grid .mg-head, #app .plan-month-grid .mg-grid { min-width: 640px; }
+  #app .annual-hero { align-items: center; gap: .35rem .5rem; margin-bottom: .35rem; }
+  #app .annual-hero > div:first-child { flex: 1 1 auto; min-width: 0; }
+  #app .annual-hero > div:first-child > p { display: none; }
+  #app .annual-hero h1 { margin: 0; font-size: 1.05rem; line-height: 1.2; }
+  #app .annual-hero-actions { width: auto; gap: .35rem; }
+  #app .annual-hero-actions .btn { flex: 1 1 auto; min-height: 40px; padding: .3rem .5rem; font-size: .8rem; }
+  #app .annual-section { padding: .45rem; }
+  #app .annual-toolbar { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; gap: .25rem; margin-bottom: .4rem; }
+  #app .annual-toolbar > .btn { min-width: 40px; min-height: 40px; padding: .25rem .4rem; }
+  #app .annual-toolbar h2 { grid-column: 1 / 4; grid-row: 2; order: initial; min-width: 0; margin: 0; font-size: .85rem; line-height: 1.2; }
+  #app .annual-toolbar .date-pick { grid-column: 4 / 6; grid-row: 1; min-width: 0; justify-self: end; }
+  #app .annual-toolbar .date-pick .input { box-sizing: border-box; width: min(100%, 9.5rem); min-width: 0; min-height: 40px; padding: .25rem; font-size: 16px; }
+  #app .annual-toolbar .btn-group { grid-column: 4 / 6; grid-row: 2; justify-self: end; }
+  #app .annual-toolbar .btn-group .btn { min-height: 40px; min-width: 0; padding: .25rem .4rem; font-size: .8rem; }
+  body #app .annual-section > .hint { display: block; margin: .2rem 0 .4rem; font-size: .75rem; }
+  #app .annual-weekday { padding: .3rem .1rem; font-size: .72rem; }
+  #app .annual-day, #app .annual-range-calendar .annual-day { min-height: 4.5rem; padding: .15rem; }
+  #app .annual-date-button { min-width: 32px; min-height: 32px; margin: 0; padding: .15rem; font-size: .74rem; }
+  #app .annual-event-chip { width: 100%; min-width: 0; padding: .25rem .15rem; font-size: .68rem; }
+  #app .annual-event-list .link-btn { min-height: 40px; text-align: left; }
+}
+/* Der Formularbereich bleibt auch bei niedriger Höhe scrollbar. */
+@media screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  #annual-event-dialog { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
+  #annual-event-dialog .dialog-inner { max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
+  #annual-event-dialog .dialog-head { flex: 0 0 auto; min-height: 0; padding: .45rem .75rem; }
+  #annual-event-dialog .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #annual-event-dialog .dialog-actions { position: sticky; bottom: 0; z-index: 5; padding: .45rem .75rem; background: var(--surface); border-top: 1px solid var(--border); }
+}
