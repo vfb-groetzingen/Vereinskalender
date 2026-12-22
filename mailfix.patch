@@ -1,0 +1,761 @@
+--- a/scripts/send_annual_event_emails.py
++++ b/scripts/send_annual_event_emails.py
+@@ -10,8 +10,9 @@
+ import smtplib
+ import ssl
+ import sys
++import time
+ from email.message import EmailMessage
+-from email.utils import formataddr
++from email.utils import formataddr, parsedate_to_datetime
+ from urllib.error import HTTPError, URLError
+ from urllib.parse import quote
+ from urllib.request import Request, urlopen
+@@ -20,6 +21,10 @@
+ MAX_BYTES = 5 * 1024 * 1024
+ STALE_SENDING_AFTER = dt.timedelta(minutes=15)
+ ADMIN_ALERT_COOLDOWN = dt.timedelta(hours=1)
++RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
++READ_RETRY_DELAYS = (5, 15)
++MAX_RETRY_WAIT_SECONDS = 180
++TEST_ALERT_MARKER = "Unklarer Testmail-Versand; Admin informiert."
+ TZ = ZoneInfo("Europe/Berlin")
+ FROM_EMAIL = "vfb-app@vfb-groetzingen.de"
+ FROM_NAME = "VfB Grötzingen (Kalender)"
+@@ -50,6 +55,50 @@
+     if not SERVICE_KEY.startswith("sb_secret_"):
+         headers["Authorization"] = f"Bearer {SERVICE_KEY}"
+     return headers
++
++
++class SupabaseAPIError(RuntimeError):
++    """A failed database request."""
++
++
++def retry_after_seconds(headers, detail):
++    """Respect Retry-After and the JSON retry_after hint, without retrying too early."""
++    waits = []
++    value = headers.get("Retry-After") if headers else None
++    if value:
++        try:
++            waits.append(max(0, float(value)))
++        except (ValueError, TypeError):
++            try:
++                when = parsedate_to_datetime(value)
++                if when.tzinfo is None:
++                    when = when.replace(tzinfo=dt.timezone.utc)
++                waits.append(max(0, (when - dt.datetime.now(dt.timezone.utc)).total_seconds()))
++            except (ValueError, TypeError, OverflowError):
++                pass
++    try:
++        payload = json.loads(detail)
++        hint = payload.get("retry_after") if isinstance(payload, dict) else None
++        if isinstance(hint, (int, float)) and not isinstance(hint, bool):
++            waits.append(max(0, float(hint)))
++    except (ValueError, TypeError):
++        pass
++    return max(waits, default=0)
++
++
++def describe_http_error(code, detail):
++    if code in RETRYABLE_HTTP_CODES:
++        description = f"Supabase API {code}: Dienst oder Verbindung vorübergehend nicht verfügbar"
++        try:
++            obj = json.loads(detail)
++            ray = obj.get("ray_id") if isinstance(obj, dict) else None
++            if ray and re.fullmatch(r"[A-Za-z0-9-]{1,64}", str(ray)):
++                description += f" (Referenz {ray})"
++        except (ValueError, TypeError):
++            pass
++        return description + "."
++    # Permanent API errors often contain a useful database/schema message.
++    return f"Supabase API {code}: {detail[:500]}"
+ 
+ 
+ def api(method, path, body=None, prefer=None):
+@@ -60,13 +109,31 @@
+     if prefer:
+         headers["Prefer"] = prefer
+     request = Request(f"{SUPABASE_URL}/rest/v1/{path}", data=data, headers=headers, method=method)
+-    try:
+-        with urlopen(request, timeout=30) as response:
+-            payload = response.read()
+-            return json.loads(payload.decode("utf-8")) if payload else None
+-    except HTTPError as exc:
+-        detail = exc.read(1500).decode("utf-8", "replace")
+-        raise RuntimeError(f"Supabase API {exc.code}: {detail}") from exc
++    # A lost response to an RPC or write may hide a successful state change.
++    # Only idempotent GETs are retried; never replay a claim or a status write here.
++    retries = len(READ_RETRY_DELAYS) if method.upper() == "GET" else 0
++    for attempt in range(retries + 1):
++        try:
++            with urlopen(request, timeout=30) as response:
++                payload = response.read()
++                return json.loads(payload.decode("utf-8")) if payload else None
++        except HTTPError as exc:
++            detail = exc.read(1500).decode("utf-8", "replace")
++            message = describe_http_error(exc.code, detail)
++            if exc.code in RETRYABLE_HTTP_CODES and attempt < retries:
++                delay = max(READ_RETRY_DELAYS[attempt], retry_after_seconds(exc.headers, detail))
++                if delay <= MAX_RETRY_WAIT_SECONDS:
++                    print(f"Supabase-Lesezugriff vorübergehend fehlgeschlagen (HTTP {exc.code}); erneuter Versuch in {delay:g} Sekunden.", file=sys.stderr)
++                    time.sleep(delay)
++                    continue
++            raise SupabaseAPIError(message) from exc
++        except (URLError, TimeoutError, ConnectionError) as exc:
++            if attempt < retries:
++                delay = READ_RETRY_DELAYS[attempt]
++                print(f"Supabase-Lesezugriff nicht erreichbar; erneuter Versuch in {delay} Sekunden.", file=sys.stderr)
++                time.sleep(delay)
++                continue
++            raise SupabaseAPIError("Supabase API: Verbindung fehlgeschlagen oder Zeitüberschreitung.") from exc
+ 
+ 
+ def download_asset(path, event_id):
+@@ -316,14 +383,24 @@
+     return smtp
+ 
+ 
++class SMTPRecipientRejected(RuntimeError):
++    """The server explicitly refused the sole recipient."""
++
++
+ def send_checked(smtp, message, recipient):
+     refused = smtp.send_message(message)
+     if recipient in refused:
+         code, reason = refused[recipient]
+         if isinstance(reason, bytes):
+             reason = reason.decode("utf-8", "replace")
+-        raise RuntimeError(f"SMTP hat die Empfängeradresse abgelehnt ({code}): {reason}")
++        raise SMTPRecipientRejected(f"SMTP hat die Empfängeradresse abgelehnt ({code}): {reason}")
+     return refused
++
++
++def smtp_explicitly_rejected(error):
++    # Server replies explicitly rejecting DATA/sender/recipient are safe to classify
++    # as unsent. Disconnects, timeouts, and unknown exceptions are ambiguous.
++    return isinstance(error, (SMTPRecipientRejected, smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException))
+ 
+ 
+ def build_admin_failure_message(failures):
+@@ -341,15 +418,20 @@
+         event_date = failure.get("event_date")
+         if isinstance(event_date, (dt.date, dt.datetime)):
+             event_date = event_date.strftime("%d.%m.%Y")
+-        event_name = event.get("title") or "Ereignis ohne Namen"
+-        kind = "Jaehrliche Erinnerung" if failure.get("send_on_date") else "Ereignis-Erinnerung"
+-        lines.extend([
+-            f"{number}. {kind}: {event_name}",
+-            f"Datum: {event_date or 'nicht verfuegbar'}",
+-            f"Empfaenger: {failure.get('recipient') or 'nicht verfuegbar'}",
+-            f"Fehler: {failure.get('error') or 'Unbekannter Fehler'}",
+-            "",
+-        ])
++        if failure.get("workflow"):
++            lines.append(f"{number}. Workflow: {failure['workflow']}")
++        elif event:
++            kind = "Jährliche Erinnerung" if failure.get("send_on_date") else "Ereignis-Erinnerung"
++            lines.append(f"{number}. {kind}: {event.get('title') or 'Titel nicht verfügbar'}")
++        else:
++            lines.append(f"{number}. Allgemeiner Workflow-Fehler")
++        if event_date:
++            lines.append(f"Datum: {event_date}")
++        if failure.get("recipient"):
++            lines.append(f"Empfänger: {failure['recipient']}")
++        if failure.get("test_request_id"):
++            lines.append(f"Testmail-Auftrag: {failure['test_request_id']}")
++        lines.extend([f"Fehler: {failure.get('error') or 'Unbekannter Fehler'}", ""])
+     message.set_content("\n".join(lines))
+     return message
+ 
+@@ -374,10 +456,16 @@
+             send_checked(connection, message, ADMIN_ALERT_EMAIL)
+             print(f"Fehlerhinweis an {ADMIN_ALERT_EMAIL} versendet.")
+             for failure in failures:
+-                mark_delivery_admin_notified(failure)
++                if failure.get("test_request_id"):
++                    mark_test_admin_notified(failure["test_request_id"])
++                else:
++                    mark_delivery_admin_notified(failure)
+             return True
+         except Exception as exc:
++            # After an SMTP attempt, an exception can mean the alert was accepted.
++            # Do not blindly replay this message on another connection.
+             last_error = exc
++            break
+         finally:
+             if owned_connection:
+                 try:
+@@ -413,6 +501,7 @@
+ 
+ 
+ def process_test_requests():
++    alert_stale_test_requests()
+     pending = api("GET", "annual_email_test_requests?select=id&status=eq.pending&limit=1") or []
+     if not pending:
+         print("Keine Testmail-Anfragen in der Warteschlange.")
+@@ -453,13 +542,34 @@
+                 documents = load_event_documents(event)
+                 signature_html = event_signature_html() if event.get("append_signature") is True else None
+                 message = build_message(event, request["recipient"], documents, signature_html)
++            except Exception as exc:
++                # No SMTP attempt has been made in this block.
++                update_test_request(request_id, "failed", str(exc)[:1000], event=event)
++                print(f"Testmail-Vorbereitung fehlgeschlagen: {exc}", file=sys.stderr)
++                continue
++            try:
+                 send_checked(smtp, message, request["recipient"])
++            except Exception as exc:
++                if smtp_explicitly_rejected(exc):
++                    update_test_request(request_id, "failed", str(exc)[:1000], event=event)
++                    print(f"Testmail ausdrücklich abgelehnt: {exc}", file=sys.stderr)
++                else:
++                    error = f"SMTP-Versandstatus unklar: {exc}. Nicht automatisch erneut senden; manuell prüfen."
++                    notify_admin_failure([{"workflow": "Testmails für jährliche Ereignisse", "test_request_id": request_id,
++                                           "recipient": request.get("recipient"), "error": error}])
++                    print(error, file=sys.stderr)
++                    break  # Leave other pending requests unclaimed.
++                continue
++            try:
+                 update_test_request(request_id, "sent", event=event)
+                 print(f"Testmail vom SMTP-Server angenommen: {request['recipient']}")
+             except Exception as exc:
+-                error = str(exc)[:1000]
+-                update_test_request(request_id, "failed", error, event=event)
+-                print(f"Testmail fehlgeschlagen für {request.get('recipient')}: {error}", file=sys.stderr)
++                # A failed response may still mean the write succeeded. Never mark failed.
++                error = f"SMTP hat die Testmail angenommen; der Status konnte nicht sicher gespeichert werden: {exc}. Nicht erneut senden; manuell prüfen."
++                notify_admin_failure([{"workflow": "Testmails für jährliche Ereignisse", "test_request_id": request_id,
++                                       "recipient": request.get("recipient"), "error": error}])
++                print(error, file=sys.stderr)
++                break  # Preserve other requests for a later run.
+     finally:
+         try:
+             smtp.quit()
+@@ -504,7 +614,7 @@
+     recipient_key = str(recipient).casefold()
+     row = next((item for item in previous
+                 if str(item.get("recipient", "")).casefold() == recipient_key
+-                and item.get("status") == "failed"), None)
++                and item.get("status") in {"failed", "sending"}), None)
+     if row is None or not row.get("last_notified_at"):
+         return True
+     try:
+@@ -525,14 +635,15 @@
+     event = failure.get("event") or {}
+     recipient = failure.get("recipient")
+     event_date = failure.get("event_date")
+-    if not event.get("id") or not recipient or not isinstance(event_date, (dt.date, dt.datetime)):
++    occurrence_year = failure.get("occurrence_year") or (event_date.year if isinstance(event_date, (dt.date, dt.datetime)) else None)
++    if not event.get("id") or not recipient or not occurrence_year:
+         return
+     delivery_kind = failure.get("delivery_kind") or (
+         "on_date" if failure.get("send_on_date") else "reminder"
+     )
+     path = (
+         "annual_email_deliveries?"
+-        f"event_id=eq.{event['id']}&occurrence_year=eq.{event_date.year}"
++        f"event_id=eq.{event['id']}&occurrence_year=eq.{occurrence_year}"
+         f"&recipient=eq.{quote(str(recipient), safe='')}&delivery_kind=eq.{delivery_kind}"
+     )
+     try:
+@@ -543,24 +654,78 @@
+ 
+ 
+ def handled_delivery_recipients(event, event_date, previous, delivery_kind="reminder", now=None):
+-    """Keep sent/in-flight recipients from duplicating; release abandoned sends."""
++    """An interrupted 'sending' attempt is ambiguous even after its lease expires."""
+     handled = set()
+     for row in previous:
+         recipient = row.get("recipient")
+-        if not recipient:
++        if recipient and row.get("status") in {"sent", "sending"}:
++            handled.add(str(recipient).casefold())
++    return handled
++
++
++def mark_test_admin_notified(request_id):
++    try:
++        api("PATCH", f"annual_email_test_requests?id=eq.{quote(str(request_id), safe='')}&status=eq.sending",
++            {"error": TEST_ALERT_MARKER, "updated_at": dt.datetime.now(dt.timezone.utc).isoformat()},
++            "return=minimal")
++    except Exception as exc:
++        print(f"Testmail-Hinweiszeitpunkt konnte nicht gespeichert werden: {exc}", file=sys.stderr)
++
++
++def paged_get(path, page_size=100):
++    """Read all pages so already-notified rows cannot hide later stuck rows."""
++    rows = []
++    offset = 0
++    while True:
++        page = api("GET", f"{path}&order=id.asc&limit={page_size}&offset={offset}") or []
++        rows.extend(page)
++        if len(page) < page_size:
++            return rows
++        offset += len(page)
++
++
++def alert_stale_test_requests():
++    cutoff = (dt.datetime.now(dt.timezone.utc) - STALE_SENDING_AFTER).isoformat()
++    rows = paged_get("annual_email_test_requests?select=id,recipient,updated_at,error"
++                     f"&status=eq.sending&updated_at=lt.{quote(cutoff, safe='')}")
++    failures = []
++    now = dt.datetime.now(dt.timezone.utc)
++    for row in rows:
++        if row.get("error") == TEST_ALERT_MARKER:
++            try:
++                updated = dt.datetime.fromisoformat(str(row.get("updated_at")).replace("Z", "+00:00"))
++                if updated.tzinfo is None:
++                    updated = updated.replace(tzinfo=dt.timezone.utc)
++                if now - updated.astimezone(dt.timezone.utc) < ADMIN_ALERT_COOLDOWN:
++                    continue
++            except (ValueError, TypeError):
++                pass
++        failures.append({"workflow": "Testmails für jährliche Ereignisse", "test_request_id": row.get("id"),
++                         "recipient": row.get("recipient"), "error": "Versandstatus seit mindestens 15 Minuten unklar. Nicht automatisch erneut senden; manuell prüfen."})
++    if failures:
++        notify_admin_failure(failures)
++
++
++def alert_stale_deliveries():
++    cutoff = (dt.datetime.now(dt.timezone.utc) - STALE_SENDING_AFTER).isoformat()
++    rows = paged_get("annual_email_deliveries?select=id,event_id,event_title,event_date,occurrence_year,recipient,delivery_kind,status,updated_at,last_notified_at"
++                     f"&status=eq.sending&updated_at=lt.{quote(cutoff, safe='')}")
++    failures = []
++    for row in rows:
++        recipient = row.get("recipient")
++        if not recipient or not admin_alert_due([row], recipient):
+             continue
+-        recipient_key = str(recipient).casefold()
+-        status = row.get("status")
+-        if status == "sent":
+-            handled.add(recipient_key)
+-        elif status == "sending":
+-            if not delivery_is_stale(row, now=now):
+-                handled.add(recipient_key)
+-                continue
+-            error = "Verwaister Versandstatus (sending) nach 15 Minuten freigegeben; erneuter Versuch."
+-            upsert_delivery(event, event_date, str(recipient), "failed", error=error, delivery_kind=delivery_kind)
+-            print(f"Verwaister Versandversuch freigegeben: Ereignis {event.get('id')} an {recipient}")
+-    return handled
++        try:
++            event_date = dt.date.fromisoformat(str(row.get("event_date"))[:10])
++        except (ValueError, TypeError):
++            event_date = None
++        failures.append({"event": {"id": row.get("event_id"), "title": row.get("event_title")},
++                         "event_date": event_date, "occurrence_year": row.get("occurrence_year"),
++                         "recipient": recipient, "delivery_kind": row.get("delivery_kind"),
++                         "send_on_date": row.get("delivery_kind") == "on_date",
++                         "error": "Versandstatus seit mindestens 15 Minuten unklar. Nicht automatisch erneut senden; manuell prüfen."})
++    if failures:
++        notify_admin_failure(failures)
+ 
+ 
+ def event_occurs_on(event, date):
+@@ -636,7 +801,6 @@
+                 message = build_message(event, recipient, documents, signature_html)
+             else:
+                 message = build_pre_event_reminder_message(event, event_date, recipient, documents, signature_html)
+-            send_checked(smtp, message, recipient)
+         except Exception as exc:
+             try:
+                 upsert_delivery(event, event_date, recipient, "failed", error=str(exc), delivery_kind=delivery_kind)
+@@ -648,6 +812,26 @@
+             print(f"FEHLER fuer Ereignis {event['id']} / {recipient}: {exc}", file=sys.stderr)
+             continue
+ 
++        try:
++            send_checked(smtp, message, recipient)
++        except Exception as exc:
++            if smtp_explicitly_rejected(exc):
++                try:
++                    upsert_delivery(event, event_date, recipient, "failed", error=str(exc), delivery_kind=delivery_kind)
++                except Exception as log_error:
++                    print(f"Versandfehler konnte nicht protokolliert werden: {log_error}", file=sys.stderr)
++                error = str(exc)
++            else:
++                error = f"SMTP-Versandstatus unklar: {exc}. Nicht automatisch erneut senden; manuell prüfen."
++            failures.append({"event": event, "event_date": event_date, "recipient": recipient,
++                             "send_on_date": send_on_date, "delivery_kind": delivery_kind,
++                             "notify_admin": admin_alert_due(previous, recipient), "error": error,
++                             "stop_batch": not smtp_explicitly_rejected(exc)})
++            print(f"FEHLER fuer Ereignis {event['id']} / {recipient}: {error}", file=sys.stderr)
++            if not smtp_explicitly_rejected(exc):
++                break  # Do not claim more recipients on an uncertain SMTP connection.
++            continue
++
+         sent_at = dt.datetime.now(dt.timezone.utc).isoformat()
+         try:
+             upsert_delivery(event, event_date, recipient, "sent", sent_at, delivery_kind=delivery_kind)
+@@ -656,8 +840,10 @@
+             error = f"SMTP hat die Mail angenommen, aber der Erfolgsstatus konnte nicht gespeichert werden: {exc}"
+             failures.append({"event": event, "event_date": event_date, "recipient": recipient,
+                              "send_on_date": send_on_date, "delivery_kind": delivery_kind,
+-                             "notify_admin": admin_alert_due(previous, recipient), "error": error})
++                             "notify_admin": admin_alert_due(previous, recipient), "error": error,
++                             "stop_batch": True})
+             print(f"FEHLER beim Protokollieren des Versands fuer Ereignis {event['id']} / {recipient}: {exc}", file=sys.stderr)
++            break
+     return failures
+ 
+ 
+@@ -665,6 +851,7 @@
+     if "--tests-only" in sys.argv:
+         process_test_requests()
+         return
++    alert_stale_deliveries()
+     now = dt.datetime.now(TZ)
+     print(f"Pruefe faellige Ereignis-E-Mails fuer {now.date()} (Europe/Berlin).")
+     query = (
+@@ -718,13 +905,17 @@
+     try:
+         for event, event_date, send_on_date in due_events:
+             try:
+-                failures.extend(send_event_recipients(event, event_date, smtp, send_on_date=send_on_date))
++                event_failures = send_event_recipients(event, event_date, smtp, send_on_date=send_on_date)
++                failures.extend(event_failures)
++                if any(failure.get("stop_batch") for failure in event_failures):
++                    break
+             except Exception as exc:
+                 print(f"FEHLER fuer Ereignis {event.get('id')}: {exc}", file=sys.stderr)
+                 failures.append({"event": event, "event_date": event_date, "recipient": None,
+                                  "send_on_date": send_on_date, "error": str(exc)})
+         if failures:
+-            notify_admin_failure(failures, smtp=smtp)
++            # A fresh connection is important after an uncertain SMTP failure.
++            notify_admin_failure(failures)
+     finally:
+         try:
+             smtp.quit()
+@@ -738,7 +929,8 @@
+     except Exception as error:
+         print(f"Versandlauf fehlgeschlagen: {error}", file=sys.stderr)
+         try:
+-            notify_admin_failure([{"error": f"Unerwarteter Workflow-Fehler: {error}"}])
++            workflow = "Testmails für jährliche Ereignisse" if "--tests-only" in sys.argv else "Jährliche Ereignis-E-Mails"
++            notify_admin_failure([{"workflow": workflow, "error": f"Unerwarteter Workflow-Fehler: {error}"}])
+         except Exception as notify_error:
+             print(f"Admin-Fehlerhinweis fehlgeschlagen: {notify_error}", file=sys.stderr)
+         sys.exit(1)
+--- a/tests/test_annual_event_mailer.py
++++ b/tests/test_annual_event_mailer.py
+@@ -1,6 +1,7 @@
+ import datetime as dt
+ import importlib.util
+ import os
++import smtplib
+ import unittest
+ from pathlib import Path
+ 
+@@ -72,9 +73,10 @@
+         with mock.patch.object(mailer.dt, "datetime", BeforeSixDateTime), \
+                 mock.patch.object(mailer, "api", return_value=[]) as api_call:
+             mailer.main()
+-        api_call.assert_called_once()
+-
+-    def test_stale_sending_delivery_is_retried(self):
++        self.assertEqual(api_call.call_count, 2)
++        self.assertIn("annual_email_events", api_call.call_args_list[1].args[1])
++
++    def test_stale_sending_delivery_is_not_retried(self):
+         event = {
+             "id": "stale-event-1", "title": "Jahrestag", "active": True,
+             "reminder_enabled": True, "subject": "Erinnerung", "body_html": "<p>Text</p>",
+@@ -106,10 +108,11 @@
+             mailer.previous_delivery_statuses = original_previous
+             mailer.load_event_documents = original_documents
+             mailer.upsert_delivery = original_upsert
++            mailer.event_signature_html = original_signature
+ 
+         self.assertEqual(failures, [])
+-        self.assertEqual(statuses, ["failed", "sending", "sent"])
+-        self.assertEqual(len(sent), 1)
++        self.assertEqual(statuses, [])
++        self.assertEqual(len(sent), 0)
+ 
+     def test_admin_failure_alert_is_throttled_for_one_hour(self):
+         now = dt.datetime(2026, 11, 21, 12, 0, tzinfo=dt.timezone.utc)
+@@ -264,7 +267,7 @@
+         original_signature = mailer.event_signature_html
+         class RejectedSMTP:
+             def send_message(self, _message):
+-                raise RuntimeError("SMTP 550 mailbox rejected")
++                raise smtplib.SMTPRecipientsRefused({"bad@example.org": (550, b"mailbox rejected")})
+         try:
+             mailer.previous_delivery_statuses = lambda *_args: []
+             mailer.load_event_documents = lambda _event: []
+--- /dev/null
++++ b/tests/test_annual_event_mailer_resilience.py
+@@ -0,0 +1,272 @@
++import datetime as dt
++import io
++import json
++import smtplib
++import unittest
++from email.utils import format_datetime
++from unittest import mock
++from urllib.error import HTTPError, URLError
++
++from test_annual_event_mailer import mailer
++
++
++def http_error(code, payload=b'{}', headers=None):
++    return HTTPError('https://example.invalid', code, 'test', headers or {}, io.BytesIO(payload))
++
++
++class Response:
++    def __init__(self, value=None):
++        self.value = value if value is not None else []
++    def __enter__(self):
++        return self
++    def __exit__(self, *args):
++        pass
++    def read(self):
++        return json.dumps(self.value).encode()
++
++
++class ReadRetryTests(unittest.TestCase):
++    def test_522_json_wait_and_success(self):
++        error = http_error(522, b'{"retry_after":120,"ray_id":"abc-123"}')
++        with mock.patch.object(mailer, 'urlopen', side_effect=[error, Response([{'ok': True}])]) as op, \
++             mock.patch.object(mailer.time, 'sleep') as sleep:
++            self.assertEqual(mailer.api('GET', 'events'), [{'ok': True}])
++        self.assertEqual(op.call_count, 2)
++        sleep.assert_called_once_with(120)
++
++    def test_budget_and_429_retry_header(self):
++        errors = [http_error(429, headers={'Retry-After': '12'}) for _ in range(3)]
++        with mock.patch.object(mailer, 'urlopen', side_effect=errors) as op, \
++             mock.patch.object(mailer.time, 'sleep') as sleep:
++            with self.assertRaises(mailer.SupabaseAPIError):
++                mailer.api('GET', 'events')
++        self.assertEqual(op.call_count, 3)
++        self.assertEqual([x.args[0] for x in sleep.call_args_list], [12, 15])
++
++    def test_5xx_and_network_timeouts_are_retried(self):
++        with mock.patch.object(mailer, 'urlopen', side_effect=[http_error(503), URLError(TimeoutError()), Response()]) as op, \
++             mock.patch.object(mailer.time, 'sleep') as sleep:
++            self.assertEqual(mailer.api('GET', 'events'), [])
++        self.assertEqual(op.call_count, 3)
++        self.assertEqual([x.args[0] for x in sleep.call_args_list], [5, 15])
++
++    def test_permanent_4xx_is_not_retried(self):
++        with mock.patch.object(mailer, 'urlopen', side_effect=http_error(403)) as op, \
++             mock.patch.object(mailer.time, 'sleep') as sleep:
++            with self.assertRaises(mailer.SupabaseAPIError):
++                mailer.api('GET', 'events')
++        self.assertEqual(op.call_count, 1)
++        sleep.assert_not_called()
++
++    def test_mutations_and_rpc_never_replay_on_network_or_http_error(self):
++        for method, path in [('POST', 'rpc/claim_annual_email_test_request'), ('POST', 'table'), ('PATCH', 'table')]:
++            for make_error in [lambda: URLError(TimeoutError()), lambda: http_error(522)]:
++                with self.subTest(method=method, path=path), \
++                     mock.patch.object(mailer, 'urlopen', side_effect=make_error()) as op, \
++                     mock.patch.object(mailer.time, 'sleep') as sleep:
++                    with self.assertRaises(mailer.SupabaseAPIError):
++                        mailer.api(method, path, {})
++                    self.assertEqual(op.call_count, 1)
++                    sleep.assert_not_called()
++
++    def test_large_hint_stops_instead_of_waiting_less(self):
++        with mock.patch.object(mailer, 'urlopen', side_effect=http_error(522, b'{"retry_after":181}')) as op, \
++             mock.patch.object(mailer.time, 'sleep') as sleep:
++            with self.assertRaises(mailer.SupabaseAPIError):
++                mailer.api('GET', 'events')
++        self.assertEqual(op.call_count, 1)
++        sleep.assert_not_called()
++
++    def test_http_date_hint_is_interpreted(self):
++        future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=100)
++        seconds = mailer.retry_after_seconds({'Retry-After': format_datetime(future, usegmt=True)}, '{}')
++        self.assertGreater(seconds, 98)
++        self.assertLessEqual(seconds, 100)
++
++    def test_html_522_is_not_in_error_message(self):
++        with mock.patch.object(mailer, 'urlopen', side_effect=http_error(522, b'<html>provider error</html>')):
++            with mock.patch.object(mailer.time, 'sleep'):
++                with self.assertRaises(mailer.SupabaseAPIError) as cm:
++                    mailer.api('GET', 'events')
++        self.assertNotIn('<html>', str(cm.exception))
++
++
++class SmtpAndQueueTests(unittest.TestCase):
++    event = {'id': 'e1', 'title': 'Termin', 'active': True, 'reminder_enabled': True,
++             'subject': 'Hallo', 'body_html': '<p>Text</p>', 'recipients': ['one@example.org', 'two@example.org'],
++             'assets': [], 'document_ids': []}
++    date = dt.date(2026, 6, 10)
++
++    def regular(self, send_effect=None, upsert_effect=None):
++        smtp = mock.Mock()
++        smtp.send_message.side_effect = send_effect
++        if send_effect is None:
++            smtp.send_message.return_value = {}
++        statuses = []
++        def write(_event, _date, _recipient, status, *args, **kwargs):
++            statuses.append(status)
++            if upsert_effect:
++                upsert_effect(status)
++        with mock.patch.object(mailer, 'previous_delivery_statuses', return_value=[]), \
++             mock.patch.object(mailer, 'upsert_delivery', side_effect=write), \
++             mock.patch.object(mailer, 'load_event_documents', return_value=[]), \
++             mock.patch.object(mailer, 'event_signature_html', return_value=''):
++            result = mailer.send_event_recipients(self.event, self.date, smtp)
++        return statuses, result, smtp
++
++    def test_uncertain_smtp_does_not_mark_failed_or_continue(self):
++        statuses, failures, smtp = self.regular(TimeoutError('connection lost'))
++        self.assertEqual(statuses, ['sending'])
++        self.assertEqual(smtp.send_message.call_count, 1)
++        self.assertTrue(failures[0]['stop_batch'])
++        self.assertIn('unklar', failures[0]['error'])
++
++    def test_accepted_but_sent_write_lost_does_not_mark_failed_or_continue(self):
++        def fail_sent(status):
++            if status == 'sent':
++                raise TimeoutError('response lost')
++        statuses, failures, smtp = self.regular(upsert_effect=fail_sent)
++        self.assertEqual(statuses, ['sending', 'sent'])
++        self.assertEqual(smtp.send_message.call_count, 1)
++        self.assertTrue(failures[0]['stop_batch'])
++        self.assertIn('angenommen', failures[0]['error'])
++
++    def test_explicit_rejection_marked_failed(self):
++        statuses, failures, _ = self.regular(smtplib.SMTPDataError(550, b'not accepted'))
++        self.assertEqual(statuses, ['sending', 'failed', 'sending', 'failed'])
++        self.assertFalse(failures[0]['stop_batch'])
++
++    def run_test_queue(self, smtp_effect=None, fail_sent=False):
++        request = {'id': 'req-1', 'event_id': 'e1', 'recipient': 'one@example.org'}
++        event = {'id': 'e1', 'subject': 'Hallo', 'body_html': 'Text', 'assets': [], 'document_ids': []}
++        smtp = mock.Mock()
++        smtp.send_message.side_effect = smtp_effect
++        if smtp_effect is None:
++            smtp.send_message.return_value = {}
++        writes = []
++        def update(req_id, status, *args, **kwargs):
++            writes.append(status)
++            if fail_sent and status == 'sent':
++                raise TimeoutError('response lost')
++        def api(method, path, *args):
++            return [event] if path.startswith('annual_email_events?') else [{'id': 'req-1'}]
++        with mock.patch.object(mailer, 'alert_stale_test_requests'), \
++             mock.patch.object(mailer, 'api', side_effect=api), \
++             mock.patch.object(mailer, 'smtp_connect', return_value=smtp), \
++             mock.patch.object(mailer, 'claim_test_request', side_effect=[request, None]) as claim, \
++             mock.patch.object(mailer, 'update_test_request', side_effect=update), \
++             mock.patch.object(mailer, 'load_event_documents', return_value=[]), \
++             mock.patch.object(mailer, 'build_message', return_value=object()), \
++             mock.patch.object(mailer, 'notify_admin_failure') as notify:
++            mailer.process_test_requests()
++        return writes, smtp, claim, notify
++
++    def test_testmail_timeout_leaves_sending_and_stops_claiming(self):
++        writes, smtp, claim, notify = self.run_test_queue(TimeoutError('lost'))
++        self.assertEqual(writes, ['sending'])
++        self.assertEqual(smtp.send_message.call_count, 1)
++        self.assertEqual(claim.call_count, 1)
++        notify.assert_called_once()
++
++    def test_testmail_sent_response_lost_never_failed_and_stops_claiming(self):
++        writes, smtp, claim, notify = self.run_test_queue(fail_sent=True)
++        self.assertEqual(writes, ['sending', 'sent'])
++        self.assertEqual(smtp.send_message.call_count, 1)
++        self.assertEqual(claim.call_count, 1)
++        notify.assert_called_once()
++
++    def test_testmail_rejection_marks_failed(self):
++        writes, _, claim, _ = self.run_test_queue(smtplib.SMTPDataError(550, b'no'))
++        self.assertEqual(writes, ['sending', 'failed'])
++        self.assertEqual(claim.call_count, 2)
++
++    def test_claim_response_lost_is_not_claimed_again(self):
++        with mock.patch.object(mailer, 'alert_stale_test_requests'), \
++             mock.patch.object(mailer, 'api', return_value=[{'id': 'req-1'}]), \
++             mock.patch.object(mailer, 'smtp_connect') as connect, \
++             mock.patch.object(mailer, 'claim_test_request', side_effect=mailer.SupabaseAPIError('lost')) as claim:
++            with self.assertRaises(mailer.SupabaseAPIError):
++                mailer.process_test_requests()
++        claim.assert_called_once()
++        connect.return_value.send_message.assert_not_called()
++
++    def test_main_stops_other_events_after_uncertain_send(self):
++        event = dict(self.event, recurrence='annual', email_on_date=True, event_month=6, event_day=10)
++        class FixedDateTime(dt.datetime):
++            @classmethod
++            def now(cls, tz=None):
++                return cls(2026, 6, 10, 9, 0, tzinfo=tz)
++        with mock.patch.object(mailer.dt, 'datetime', FixedDateTime), \
++             mock.patch.object(mailer.sys, 'argv', ['mailer']), \
++             mock.patch.object(mailer, 'alert_stale_deliveries'), \
++             mock.patch.object(mailer, 'api', return_value=[event, dict(event, id='e2')]), \
++             mock.patch.object(mailer, 'smtp_connect'), \
++             mock.patch.object(mailer, 'send_event_recipients', return_value=[{'stop_batch': True}]) as send, \
++             mock.patch.object(mailer, 'notify_admin_failure') as notify:
++            mailer.main()
++        send.assert_called_once()
++        notify.assert_called_once()
++
++    def test_testmail_smtp_connect_failure_is_safe_to_mark_failed(self):
++        request = {'id': 'req-1', 'recipient': 'a@example.org'}
++        with mock.patch.object(mailer, 'alert_stale_test_requests'), \
++             mock.patch.object(mailer, 'api', return_value=[{'id': 'req-1'}]), \
++             mock.patch.object(mailer, 'smtp_connect', side_effect=TimeoutError('connect')), \
++             mock.patch.object(mailer, 'claim_test_request', side_effect=[request, None]), \
++             mock.patch.object(mailer, 'update_test_request') as update:
++            mailer.process_test_requests()
++        self.assertEqual(update.call_args.args[1], 'failed')
++
++    def test_alert_itself_is_not_blindly_resent_after_timeout(self):
++        smtp = mock.Mock()
++        smtp.send_message.side_effect = TimeoutError('unknown')
++        with mock.patch.object(mailer, 'smtp_connect') as connect:
++            self.assertFalse(mailer.notify_admin_failure([{'error': 'x'}], smtp=smtp))
++        self.assertEqual(smtp.send_message.call_count, 1)
++        connect.assert_not_called()
++
++    def test_generic_messages_use_workflow_without_fake_event(self):
++        for workflow in ['Testmails für jährliche Ereignisse', 'Jährliche Ereignis-E-Mails']:
++            body = mailer.build_admin_failure_message([{'workflow': workflow, 'error': 'Fehler'}]).get_content()
++            self.assertIn(workflow, body)
++            self.assertNotIn('Ereignis ohne Namen', body)
++            self.assertNotIn('Empfänger:', body)
++
++    def test_stale_delivery_alert_and_hour_cooldown(self):
++        now = dt.datetime.now(dt.timezone.utc)
++        rows = [dict(id=1, event_id='e1', event_title='Termin', event_date='2026-01-01', occurrence_year=2026,
++                     recipient='old@example.org', status='sending', delivery_kind='reminder', last_notified_at=None),
++                dict(id=2, event_id='e2', event_title='Termin', event_date='2026-01-01', occurrence_year=2026,
++                     recipient='recent@example.org', status='sending', delivery_kind='reminder',
++                     last_notified_at=(now - dt.timedelta(minutes=30)).isoformat())]
++        with mock.patch.object(mailer, 'paged_get', return_value=rows), \
++             mock.patch.object(mailer, 'notify_admin_failure') as notify:
++            mailer.alert_stale_deliveries()
++        notices = notify.call_args.args[0]
++        self.assertEqual([r['recipient'] for r in notices], ['old@example.org'])
++        self.assertIn('manuell prüfen', notices[0]['error'])
++
++    def test_stale_test_cooldown_and_conditional_marker(self):
++        now = dt.datetime.now(dt.timezone.utc)
++        rows = [{'id': 'a', 'recipient': 'a@example.org', 'updated_at': (now-dt.timedelta(minutes=20)).isoformat(), 'error': None},
++                {'id': 'b', 'recipient': 'b@example.org', 'updated_at': (now-dt.timedelta(minutes=20)).isoformat(), 'error': mailer.TEST_ALERT_MARKER},
++                {'id': 'c', 'recipient': 'c@example.org', 'updated_at': (now-dt.timedelta(hours=2)).isoformat(), 'error': mailer.TEST_ALERT_MARKER}]
++        with mock.patch.object(mailer, 'paged_get', return_value=rows), \
++             mock.patch.object(mailer, 'notify_admin_failure') as notify:
++            mailer.alert_stale_test_requests()
++        self.assertEqual([r['test_request_id'] for r in notify.call_args.args[0]], ['a', 'c'])
++        with mock.patch.object(mailer, 'api') as api:
++            mailer.mark_test_admin_notified('a')
++        self.assertIn('status=eq.sending', api.call_args.args[1])
++        self.assertEqual(api.call_args.args[2]['error'], mailer.TEST_ALERT_MARKER)
++
++    def test_pagination_covers_over_100_stale_entries(self):
++        page = [{'id': n} for n in range(100)]
++        with mock.patch.object(mailer, 'api', side_effect=[page, [{'id': 100}]]) as api:
++            rows = mailer.paged_get('table?status=eq.sending')
++        self.assertEqual(len(rows), 101)
++        self.assertIn('offset=100', api.call_args.args[1])
++
++
++if __name__ == '__main__':
++    unittest.main()
