@@ -10,8 +10,9 @@ import re
 import smtplib
 import ssl
 import sys
+import time
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, parsedate_to_datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -20,6 +21,10 @@ from zoneinfo import ZoneInfo
 MAX_BYTES = 5 * 1024 * 1024
 STALE_SENDING_AFTER = dt.timedelta(minutes=15)
 ADMIN_ALERT_COOLDOWN = dt.timedelta(hours=1)
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
+READ_RETRY_DELAYS = (5, 15)
+MAX_RETRY_WAIT_SECONDS = 180
+TEST_ALERT_MARKER = "Unklarer Testmail-Versand; Admin informiert."
 TZ = ZoneInfo("Europe/Berlin")
 FROM_EMAIL = "vfb-app@vfb-groetzingen.de"
 FROM_NAME = "VfB Grötzingen (Kalender)"
@@ -52,6 +57,50 @@ def api_headers():
     return headers
 
 
+class SupabaseAPIError(RuntimeError):
+    """A failed database request."""
+
+
+def retry_after_seconds(headers, detail):
+    """Respect Retry-After and the JSON retry_after hint, without retrying too early."""
+    waits = []
+    value = headers.get("Retry-After") if headers else None
+    if value:
+        try:
+            waits.append(max(0, float(value)))
+        except (ValueError, TypeError):
+            try:
+                when = parsedate_to_datetime(value)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=dt.timezone.utc)
+                waits.append(max(0, (when - dt.datetime.now(dt.timezone.utc)).total_seconds()))
+            except (ValueError, TypeError, OverflowError):
+                pass
+    try:
+        payload = json.loads(detail)
+        hint = payload.get("retry_after") if isinstance(payload, dict) else None
+        if isinstance(hint, (int, float)) and not isinstance(hint, bool):
+            waits.append(max(0, float(hint)))
+    except (ValueError, TypeError):
+        pass
+    return max(waits, default=0)
+
+
+def describe_http_error(code, detail):
+    if code in RETRYABLE_HTTP_CODES:
+        description = f"Supabase API {code}: Dienst oder Verbindung vorübergehend nicht verfügbar"
+        try:
+            obj = json.loads(detail)
+            ray = obj.get("ray_id") if isinstance(obj, dict) else None
+            if ray and re.fullmatch(r"[A-Za-z0-9-]{1,64}", str(ray)):
+                description += f" (Referenz {ray})"
+        except (ValueError, TypeError):
+            pass
+        return description + "."
+    # Permanent API errors often contain a useful database/schema message.
+    return f"Supabase API {code}: {detail[:500]}"
+
+
 def api(method, path, body=None, prefer=None):
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
     headers = {**api_headers(), "Accept": "application/json"}
@@ -60,13 +109,31 @@ def api(method, path, body=None, prefer=None):
     if prefer:
         headers["Prefer"] = prefer
     request = Request(f"{SUPABASE_URL}/rest/v1/{path}", data=data, headers=headers, method=method)
-    try:
-        with urlopen(request, timeout=30) as response:
-            payload = response.read()
-            return json.loads(payload.decode("utf-8")) if payload else None
-    except HTTPError as exc:
-        detail = exc.read(1500).decode("utf-8", "replace")
-        raise RuntimeError(f"Supabase API {exc.code}: {detail}") from exc
+    # A lost response to an RPC or write may hide a successful state change.
+    # Only idempotent GETs are retried; never replay a claim or a status write here.
+    retries = len(READ_RETRY_DELAYS) if method.upper() == "GET" else 0
+    for attempt in range(retries + 1):
+        try:
+            with urlopen(request, timeout=30) as response:
+                payload = response.read()
+                return json.loads(payload.decode("utf-8")) if payload else None
+        except HTTPError as exc:
+            detail = exc.read(1500).decode("utf-8", "replace")
+            message = describe_http_error(exc.code, detail)
+            if exc.code in RETRYABLE_HTTP_CODES and attempt < retries:
+                delay = max(READ_RETRY_DELAYS[attempt], retry_after_seconds(exc.headers, detail))
+                if delay <= MAX_RETRY_WAIT_SECONDS:
+                    print(f"Supabase-Lesezugriff vorübergehend fehlgeschlagen (HTTP {exc.code}); erneuter Versuch in {delay:g} Sekunden.", file=sys.stderr)
+                    time.sleep(delay)
+                    continue
+            raise SupabaseAPIError(message) from exc
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if attempt < retries:
+                delay = READ_RETRY_DELAYS[attempt]
+                print(f"Supabase-Lesezugriff nicht erreichbar; erneuter Versuch in {delay} Sekunden.", file=sys.stderr)
+                time.sleep(delay)
+                continue
+            raise SupabaseAPIError("Supabase API: Verbindung fehlgeschlagen oder Zeitüberschreitung.") from exc
 
 
 def download_asset(path, event_id):
@@ -316,14 +383,24 @@ def smtp_connect():
     return smtp
 
 
+class SMTPRecipientRejected(RuntimeError):
+    """The server explicitly refused the sole recipient."""
+
+
 def send_checked(smtp, message, recipient):
     refused = smtp.send_message(message)
     if recipient in refused:
         code, reason = refused[recipient]
         if isinstance(reason, bytes):
             reason = reason.decode("utf-8", "replace")
-        raise RuntimeError(f"SMTP hat die Empfängeradresse abgelehnt ({code}): {reason}")
+        raise SMTPRecipientRejected(f"SMTP hat die Empfängeradresse abgelehnt ({code}): {reason}")
     return refused
+
+
+def smtp_explicitly_rejected(error):
+    # Server replies explicitly rejecting DATA/sender/recipient are safe to classify
+    # as unsent. Disconnects, timeouts, and unknown exceptions are ambiguous.
+    return isinstance(error, (SMTPRecipientRejected, smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException))
 
 
 def build_admin_failure_message(failures):
@@ -341,15 +418,20 @@ def build_admin_failure_message(failures):
         event_date = failure.get("event_date")
         if isinstance(event_date, (dt.date, dt.datetime)):
             event_date = event_date.strftime("%d.%m.%Y")
-        event_name = event.get("title") or "Ereignis ohne Namen"
-        kind = "Jaehrliche Erinnerung" if failure.get("send_on_date") else "Ereignis-Erinnerung"
-        lines.extend([
-            f"{number}. {kind}: {event_name}",
-            f"Datum: {event_date or 'nicht verfuegbar'}",
-            f"Empfaenger: {failure.get('recipient') or 'nicht verfuegbar'}",
-            f"Fehler: {failure.get('error') or 'Unbekannter Fehler'}",
-            "",
-        ])
+        if failure.get("workflow"):
+            lines.append(f"{number}. Workflow: {failure['workflow']}")
+        elif event:
+            kind = "Jährliche Erinnerung" if failure.get("send_on_date") else "Ereignis-Erinnerung"
+            lines.append(f"{number}. {kind}: {event.get('title') or 'Titel nicht verfügbar'}")
+        else:
+            lines.append(f"{number}. Allgemeiner Workflow-Fehler")
+        if event_date:
+            lines.append(f"Datum: {event_date}")
+        if failure.get("recipient"):
+            lines.append(f"Empfänger: {failure['recipient']}")
+        if failure.get("test_request_id"):
+            lines.append(f"Testmail-Auftrag: {failure['test_request_id']}")
+        lines.extend([f"Fehler: {failure.get('error') or 'Unbekannter Fehler'}", ""])
     message.set_content("\n".join(lines))
     return message
 
@@ -374,10 +456,16 @@ def notify_admin_failure(failures, smtp=None):
             send_checked(connection, message, ADMIN_ALERT_EMAIL)
             print(f"Fehlerhinweis an {ADMIN_ALERT_EMAIL} versendet.")
             for failure in failures:
-                mark_delivery_admin_notified(failure)
+                if failure.get("test_request_id"):
+                    mark_test_admin_notified(failure["test_request_id"])
+                else:
+                    mark_delivery_admin_notified(failure)
             return True
         except Exception as exc:
+            # After an SMTP attempt, an exception can mean the alert was accepted.
+            # Do not blindly replay this message on another connection.
             last_error = exc
+            break
         finally:
             if owned_connection:
                 try:
@@ -413,6 +501,7 @@ def claim_test_request():
 
 
 def process_test_requests():
+    alert_stale_test_requests()
     pending = api("GET", "annual_email_test_requests?select=id&status=eq.pending&limit=1") or []
     if not pending:
         print("Keine Testmail-Anfragen in der Warteschlange.")
@@ -453,13 +542,34 @@ def process_test_requests():
                 documents = load_event_documents(event)
                 signature_html = event_signature_html() if event.get("append_signature") is True else None
                 message = build_message(event, request["recipient"], documents, signature_html)
+            except Exception as exc:
+                # No SMTP attempt has been made in this block.
+                update_test_request(request_id, "failed", str(exc)[:1000], event=event)
+                print(f"Testmail-Vorbereitung fehlgeschlagen: {exc}", file=sys.stderr)
+                continue
+            try:
                 send_checked(smtp, message, request["recipient"])
+            except Exception as exc:
+                if smtp_explicitly_rejected(exc):
+                    update_test_request(request_id, "failed", str(exc)[:1000], event=event)
+                    print(f"Testmail ausdrücklich abgelehnt: {exc}", file=sys.stderr)
+                else:
+                    error = f"SMTP-Versandstatus unklar: {exc}. Nicht automatisch erneut senden; manuell prüfen."
+                    notify_admin_failure([{"workflow": "Testmails für jährliche Ereignisse", "test_request_id": request_id,
+                                           "recipient": request.get("recipient"), "error": error}])
+                    print(error, file=sys.stderr)
+                    break  # Leave other pending requests unclaimed.
+                continue
+            try:
                 update_test_request(request_id, "sent", event=event)
                 print(f"Testmail vom SMTP-Server angenommen: {request['recipient']}")
             except Exception as exc:
-                error = str(exc)[:1000]
-                update_test_request(request_id, "failed", error, event=event)
-                print(f"Testmail fehlgeschlagen für {request.get('recipient')}: {error}", file=sys.stderr)
+                # A failed response may still mean the write succeeded. Never mark failed.
+                error = f"SMTP hat die Testmail angenommen; der Status konnte nicht sicher gespeichert werden: {exc}. Nicht erneut senden; manuell prüfen."
+                notify_admin_failure([{"workflow": "Testmails für jährliche Ereignisse", "test_request_id": request_id,
+                                       "recipient": request.get("recipient"), "error": error}])
+                print(error, file=sys.stderr)
+                break  # Preserve other requests for a later run.
     finally:
         try:
             smtp.quit()
@@ -504,7 +614,7 @@ def admin_alert_due(previous, recipient, now=None):
     recipient_key = str(recipient).casefold()
     row = next((item for item in previous
                 if str(item.get("recipient", "")).casefold() == recipient_key
-                and item.get("status") == "failed"), None)
+                and item.get("status") in {"failed", "sending"}), None)
     if row is None or not row.get("last_notified_at"):
         return True
     try:
@@ -525,14 +635,15 @@ def mark_delivery_admin_notified(failure):
     event = failure.get("event") or {}
     recipient = failure.get("recipient")
     event_date = failure.get("event_date")
-    if not event.get("id") or not recipient or not isinstance(event_date, (dt.date, dt.datetime)):
+    occurrence_year = failure.get("occurrence_year") or (event_date.year if isinstance(event_date, (dt.date, dt.datetime)) else None)
+    if not event.get("id") or not recipient or not occurrence_year:
         return
     delivery_kind = failure.get("delivery_kind") or (
         "on_date" if failure.get("send_on_date") else "reminder"
     )
     path = (
         "annual_email_deliveries?"
-        f"event_id=eq.{event['id']}&occurrence_year=eq.{event_date.year}"
+        f"event_id=eq.{event['id']}&occurrence_year=eq.{occurrence_year}"
         f"&recipient=eq.{quote(str(recipient), safe='')}&delivery_kind=eq.{delivery_kind}"
     )
     try:
@@ -543,24 +654,78 @@ def mark_delivery_admin_notified(failure):
 
 
 def handled_delivery_recipients(event, event_date, previous, delivery_kind="reminder", now=None):
-    """Keep sent/in-flight recipients from duplicating; release abandoned sends."""
+    """An interrupted 'sending' attempt is ambiguous even after its lease expires."""
     handled = set()
     for row in previous:
         recipient = row.get("recipient")
-        if not recipient:
-            continue
-        recipient_key = str(recipient).casefold()
-        status = row.get("status")
-        if status == "sent":
-            handled.add(recipient_key)
-        elif status == "sending":
-            if not delivery_is_stale(row, now=now):
-                handled.add(recipient_key)
-                continue
-            error = "Verwaister Versandstatus (sending) nach 15 Minuten freigegeben; erneuter Versuch."
-            upsert_delivery(event, event_date, str(recipient), "failed", error=error, delivery_kind=delivery_kind)
-            print(f"Verwaister Versandversuch freigegeben: Ereignis {event.get('id')} an {recipient}")
+        if recipient and row.get("status") in {"sent", "sending"}:
+            handled.add(str(recipient).casefold())
     return handled
+
+
+def mark_test_admin_notified(request_id):
+    try:
+        api("PATCH", f"annual_email_test_requests?id=eq.{quote(str(request_id), safe='')}&status=eq.sending",
+            {"error": TEST_ALERT_MARKER, "updated_at": dt.datetime.now(dt.timezone.utc).isoformat()},
+            "return=minimal")
+    except Exception as exc:
+        print(f"Testmail-Hinweiszeitpunkt konnte nicht gespeichert werden: {exc}", file=sys.stderr)
+
+
+def paged_get(path, page_size=100):
+    """Read all pages so already-notified rows cannot hide later stuck rows."""
+    rows = []
+    offset = 0
+    while True:
+        page = api("GET", f"{path}&order=id.asc&limit={page_size}&offset={offset}") or []
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+        offset += len(page)
+
+
+def alert_stale_test_requests():
+    cutoff = (dt.datetime.now(dt.timezone.utc) - STALE_SENDING_AFTER).isoformat()
+    rows = paged_get("annual_email_test_requests?select=id,recipient,updated_at,error"
+                     f"&status=eq.sending&updated_at=lt.{quote(cutoff, safe='')}")
+    failures = []
+    now = dt.datetime.now(dt.timezone.utc)
+    for row in rows:
+        if row.get("error") == TEST_ALERT_MARKER:
+            try:
+                updated = dt.datetime.fromisoformat(str(row.get("updated_at")).replace("Z", "+00:00"))
+                if updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=dt.timezone.utc)
+                if now - updated.astimezone(dt.timezone.utc) < ADMIN_ALERT_COOLDOWN:
+                    continue
+            except (ValueError, TypeError):
+                pass
+        failures.append({"workflow": "Testmails für jährliche Ereignisse", "test_request_id": row.get("id"),
+                         "recipient": row.get("recipient"), "error": "Versandstatus seit mindestens 15 Minuten unklar. Nicht automatisch erneut senden; manuell prüfen."})
+    if failures:
+        notify_admin_failure(failures)
+
+
+def alert_stale_deliveries():
+    cutoff = (dt.datetime.now(dt.timezone.utc) - STALE_SENDING_AFTER).isoformat()
+    rows = paged_get("annual_email_deliveries?select=id,event_id,event_title,event_date,occurrence_year,recipient,delivery_kind,status,updated_at,last_notified_at"
+                     f"&status=eq.sending&updated_at=lt.{quote(cutoff, safe='')}")
+    failures = []
+    for row in rows:
+        recipient = row.get("recipient")
+        if not recipient or not admin_alert_due([row], recipient):
+            continue
+        try:
+            event_date = dt.date.fromisoformat(str(row.get("event_date"))[:10])
+        except (ValueError, TypeError):
+            event_date = None
+        failures.append({"event": {"id": row.get("event_id"), "title": row.get("event_title")},
+                         "event_date": event_date, "occurrence_year": row.get("occurrence_year"),
+                         "recipient": recipient, "delivery_kind": row.get("delivery_kind"),
+                         "send_on_date": row.get("delivery_kind") == "on_date",
+                         "error": "Versandstatus seit mindestens 15 Minuten unklar. Nicht automatisch erneut senden; manuell prüfen."})
+    if failures:
+        notify_admin_failure(failures)
 
 
 def event_occurs_on(event, date):
@@ -636,7 +801,6 @@ def send_event_recipients(event, event_date, smtp, send_on_date=False):
                 message = build_message(event, recipient, documents, signature_html)
             else:
                 message = build_pre_event_reminder_message(event, event_date, recipient, documents, signature_html)
-            send_checked(smtp, message, recipient)
         except Exception as exc:
             try:
                 upsert_delivery(event, event_date, recipient, "failed", error=str(exc), delivery_kind=delivery_kind)
@@ -648,6 +812,26 @@ def send_event_recipients(event, event_date, smtp, send_on_date=False):
             print(f"FEHLER fuer Ereignis {event['id']} / {recipient}: {exc}", file=sys.stderr)
             continue
 
+        try:
+            send_checked(smtp, message, recipient)
+        except Exception as exc:
+            if smtp_explicitly_rejected(exc):
+                try:
+                    upsert_delivery(event, event_date, recipient, "failed", error=str(exc), delivery_kind=delivery_kind)
+                except Exception as log_error:
+                    print(f"Versandfehler konnte nicht protokolliert werden: {log_error}", file=sys.stderr)
+                error = str(exc)
+            else:
+                error = f"SMTP-Versandstatus unklar: {exc}. Nicht automatisch erneut senden; manuell prüfen."
+            failures.append({"event": event, "event_date": event_date, "recipient": recipient,
+                             "send_on_date": send_on_date, "delivery_kind": delivery_kind,
+                             "notify_admin": admin_alert_due(previous, recipient), "error": error,
+                             "stop_batch": not smtp_explicitly_rejected(exc)})
+            print(f"FEHLER fuer Ereignis {event['id']} / {recipient}: {error}", file=sys.stderr)
+            if not smtp_explicitly_rejected(exc):
+                break  # Do not claim more recipients on an uncertain SMTP connection.
+            continue
+
         sent_at = dt.datetime.now(dt.timezone.utc).isoformat()
         try:
             upsert_delivery(event, event_date, recipient, "sent", sent_at, delivery_kind=delivery_kind)
@@ -656,8 +840,10 @@ def send_event_recipients(event, event_date, smtp, send_on_date=False):
             error = f"SMTP hat die Mail angenommen, aber der Erfolgsstatus konnte nicht gespeichert werden: {exc}"
             failures.append({"event": event, "event_date": event_date, "recipient": recipient,
                              "send_on_date": send_on_date, "delivery_kind": delivery_kind,
-                             "notify_admin": admin_alert_due(previous, recipient), "error": error})
+                             "notify_admin": admin_alert_due(previous, recipient), "error": error,
+                             "stop_batch": True})
             print(f"FEHLER beim Protokollieren des Versands fuer Ereignis {event['id']} / {recipient}: {exc}", file=sys.stderr)
+            break
     return failures
 
 
@@ -665,6 +851,7 @@ def main():
     if "--tests-only" in sys.argv:
         process_test_requests()
         return
+    alert_stale_deliveries()
     now = dt.datetime.now(TZ)
     print(f"Pruefe faellige Ereignis-E-Mails fuer {now.date()} (Europe/Berlin).")
     query = (
@@ -718,13 +905,17 @@ def main():
     try:
         for event, event_date, send_on_date in due_events:
             try:
-                failures.extend(send_event_recipients(event, event_date, smtp, send_on_date=send_on_date))
+                event_failures = send_event_recipients(event, event_date, smtp, send_on_date=send_on_date)
+                failures.extend(event_failures)
+                if any(failure.get("stop_batch") for failure in event_failures):
+                    break
             except Exception as exc:
                 print(f"FEHLER fuer Ereignis {event.get('id')}: {exc}", file=sys.stderr)
                 failures.append({"event": event, "event_date": event_date, "recipient": None,
                                  "send_on_date": send_on_date, "error": str(exc)})
         if failures:
-            notify_admin_failure(failures, smtp=smtp)
+            # A fresh connection is important after an uncertain SMTP failure.
+            notify_admin_failure(failures)
     finally:
         try:
             smtp.quit()
@@ -738,7 +929,8 @@ if __name__ == "__main__":
     except Exception as error:
         print(f"Versandlauf fehlgeschlagen: {error}", file=sys.stderr)
         try:
-            notify_admin_failure([{"error": f"Unerwarteter Workflow-Fehler: {error}"}])
+            workflow = "Testmails für jährliche Ereignisse" if "--tests-only" in sys.argv else "Jährliche Ereignis-E-Mails"
+            notify_admin_failure([{"workflow": workflow, "error": f"Unerwarteter Workflow-Fehler: {error}"}])
         except Exception as notify_error:
             print(f"Admin-Fehlerhinweis fehlgeschlagen: {notify_error}", file=sys.stderr)
         sys.exit(1)
