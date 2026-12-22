@@ -1,6 +1,7 @@
 import datetime as dt
 import importlib.util
 import os
+import smtplib
 import unittest
 from pathlib import Path
 
@@ -72,9 +73,10 @@ class AnnualEventMailerTests(unittest.TestCase):
         with mock.patch.object(mailer.dt, "datetime", BeforeSixDateTime), \
                 mock.patch.object(mailer, "api", return_value=[]) as api_call:
             mailer.main()
-        api_call.assert_called_once()
+        self.assertEqual(api_call.call_count, 2)
+        self.assertIn("annual_email_events", api_call.call_args_list[1].args[1])
 
-    def test_stale_sending_delivery_is_retried(self):
+    def test_stale_sending_delivery_is_not_retried(self):
         event = {
             "id": "stale-event-1", "title": "Jahrestag", "active": True,
             "reminder_enabled": True, "subject": "Erinnerung", "body_html": "<p>Text</p>",
@@ -106,10 +108,11 @@ class AnnualEventMailerTests(unittest.TestCase):
             mailer.previous_delivery_statuses = original_previous
             mailer.load_event_documents = original_documents
             mailer.upsert_delivery = original_upsert
+            mailer.event_signature_html = original_signature
 
         self.assertEqual(failures, [])
-        self.assertEqual(statuses, ["failed", "sending", "sent"])
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(statuses, [])
+        self.assertEqual(len(sent), 0)
 
     def test_admin_failure_alert_is_throttled_for_one_hour(self):
         now = dt.datetime(2026, 11, 21, 12, 0, tzinfo=dt.timezone.utc)
@@ -264,7 +267,7 @@ class AnnualEventMailerTests(unittest.TestCase):
         original_signature = mailer.event_signature_html
         class RejectedSMTP:
             def send_message(self, _message):
-                raise RuntimeError("SMTP 550 mailbox rejected")
+                raise smtplib.SMTPRecipientsRefused({"bad@example.org": (550, b"mailbox rejected")})
         try:
             mailer.previous_delivery_statuses = lambda *_args: []
             mailer.load_event_documents = lambda _event: []
