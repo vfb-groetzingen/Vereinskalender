@@ -1,3 +1,4 @@
+import { fitBookingDialogToVisualViewport } from './booking-viewport.js';
 import { CONFIG } from './config.js';
 import * as L from './logic.js';
 import * as LY from './layout.js';
@@ -1208,7 +1209,9 @@ function bindPlan() {
 }
 
 // ---------- Dialoge ----------
+let disposeBookingViewport = null;
 function makeDialog(title, bodyHtml, cls = '') {
+  if (disposeBookingViewport) { disposeBookingViewport(); disposeBookingViewport = null; }
   const old = $('#dlg'); if (old) old.remove();
   const d = document.createElement('dialog');
   d.id = 'dlg';
@@ -1408,8 +1411,14 @@ function openBookingForm({ booking = null, resource_id = null, date = new Date()
         <button type="button" class="btn" data-close>Abbrechen</button>
         <button type="submit" class="btn btn-primary">${isEdit ? 'Speichern' : 'Termin anlegen'}</button>
       </div>
-    </form>`, 'dialog-wide');
+    </form>`, 'dialog-wide booking-dialog');
 
+  const disposeViewport = fitBookingDialogToVisualViewport(d);
+  disposeBookingViewport = disposeViewport;
+  d.addEventListener('close', () => {
+    disposeViewport();
+    if (disposeBookingViewport === disposeViewport) disposeBookingViewport = null;
+  }, { once: true });
   const form = $('#bf', d);
   const saveButton = form.querySelector('button[type="submit"]');
   const msg = (t) => { $('#bf-msg', d).textContent = t; };
