@@ -155,3 +155,42 @@
 @media (max-width: 380px) {
   .dialog .dialog-actions { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Appointment editor: use all available space without covering the input. */
+@media (max-width: 640px) {
+  .dialog.booking-dialog {
+    position: fixed;
+    inset: auto;
+    top: var(--booking-vp-top, 0px);
+    left: var(--booking-vp-left, 0px);
+    width: var(--booking-vp-width, 100vw);
+    height: 100vh;
+    height: var(--booking-vp-height, 100dvh);
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  .booking-dialog .dialog-inner { height: 100%; max-height: none; min-height: 0; }
+  .booking-dialog .dialog-head {
+    flex: 0 0 auto;
+    min-height: 48px;
+    padding: .25rem .75rem;
+  }
+  .booking-dialog .dialog-head .btn { min-width: 44px; min-height: 44px; padding: .25rem; }
+  .booking-dialog .dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    padding: .65rem .75rem max(.75rem, env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+  /* Actions scroll with the form; they do not consume scarce keyboard space. */
+  .dialog.booking-dialog .dialog-actions {
+    position: static;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: .5rem 0 0;
+    padding: .75rem 0;
+    box-shadow: none;
+  }
+}
