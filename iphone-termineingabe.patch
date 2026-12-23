@@ -1,0 +1,221 @@
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -1,3 +1,4 @@
++import { fitBookingDialogToVisualViewport } from './booking-viewport.js';
+ import { CONFIG } from './config.js';
+ import * as L from './logic.js';
+ import * as LY from './layout.js';
+@@ -1208,7 +1209,9 @@
+ }
+ 
+ // ---------- Dialoge ----------
++let disposeBookingViewport = null;
+ function makeDialog(title, bodyHtml, cls = '') {
++  if (disposeBookingViewport) { disposeBookingViewport(); disposeBookingViewport = null; }
+   const old = $('#dlg'); if (old) old.remove();
+   const d = document.createElement('dialog');
+   d.id = 'dlg';
+@@ -1408,8 +1411,14 @@
+         <button type="button" class="btn" data-close>Abbrechen</button>
+         <button type="submit" class="btn btn-primary">${isEdit ? 'Speichern' : 'Termin anlegen'}</button>
+       </div>
+-    </form>`, 'dialog-wide');
+-
++    </form>`, 'dialog-wide booking-dialog');
++
++  const disposeViewport = fitBookingDialogToVisualViewport(d);
++  disposeBookingViewport = disposeViewport;
++  d.addEventListener('close', () => {
++    disposeViewport();
++    if (disposeBookingViewport === disposeViewport) disposeBookingViewport = null;
++  }, { once: true });
+   const form = $('#bf', d);
+   const saveButton = form.querySelector('button[type="submit"]');
+   const msg = (t) => { $('#bf-msg', d).textContent = t; };
+--- a/assets/css/mobile-input-optimization.css
++++ b/assets/css/mobile-input-optimization.css
+@@ -155,3 +155,42 @@
+ @media (max-width: 380px) {
+   .dialog .dialog-actions { grid-template-columns: minmax(0, 1fr); }
+ }
++
++/* Appointment editor: use all available space without covering the input. */
++@media (max-width: 640px) {
++  .dialog.booking-dialog {
++    position: fixed;
++    inset: auto;
++    top: var(--booking-vp-top, 0px);
++    left: var(--booking-vp-left, 0px);
++    width: var(--booking-vp-width, 100vw);
++    height: 100vh;
++    height: var(--booking-vp-height, 100dvh);
++    max-width: none;
++    max-height: none;
++    margin: 0;
++    border-radius: 0;
++  }
++  .booking-dialog .dialog-inner { height: 100%; max-height: none; min-height: 0; }
++  .booking-dialog .dialog-head {
++    flex: 0 0 auto;
++    min-height: 48px;
++    padding: .25rem .75rem;
++  }
++  .booking-dialog .dialog-head .btn { min-width: 44px; min-height: 44px; padding: .25rem; }
++  .booking-dialog .dialog-body {
++    flex: 1 1 auto;
++    min-height: 0;
++    max-height: none;
++    padding: .65rem .75rem max(.75rem, env(safe-area-inset-bottom, 0px));
++    overflow-y: auto;
++  }
++  /* Actions scroll with the form; they do not consume scarce keyboard space. */
++  .dialog.booking-dialog .dialog-actions {
++    position: static;
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++    margin: .5rem 0 0;
++    padding: .75rem 0;
++    box-shadow: none;
++  }
++}
+--- /dev/null
++++ b/assets/js/booking-viewport.js
+@@ -0,0 +1,59 @@
++// Keep the appointment dialog inside the visible part of the browser viewport.
++// This also handles iOS Safari, where the keyboard may shrink visualViewport
++// without changing the layout viewport or CSS vh units.
++export function fitBookingDialogToVisualViewport(dialog, win = window, doc = document) {
++  const viewport = win.visualViewport;
++  if (!viewport) return () => {};
++  const body = dialog.querySelector('.dialog-body');
++  const media = win.matchMedia('(max-width: 640px)');
++  let frame = null;
++  let revealOnUpdate = false;
++  let disposed = false;
++  const properties = ['--booking-vp-top', '--booking-vp-left', '--booking-vp-width', '--booking-vp-height'];
++
++  function update() {
++    frame = null;
++    if (disposed) return;
++    if (!media.matches) {
++      properties.forEach((name) => dialog.style.removeProperty(name));
++      revealOnUpdate = false;
++      return;
++    }
++    dialog.style.setProperty('--booking-vp-top', `${viewport.offsetTop}px`);
++    dialog.style.setProperty('--booking-vp-left', `${viewport.offsetLeft}px`);
++    dialog.style.setProperty('--booking-vp-width', `${viewport.width}px`);
++    dialog.style.setProperty('--booking-vp-height', `${viewport.height}px`);
++    if (revealOnUpdate && body && body.contains(doc.activeElement)) {
++      const active = doc.activeElement;
++      const field = active.getBoundingClientRect();
++      const bounds = body.getBoundingClientRect();
++      const margin = 12;
++      // Move only the form's scroll area, not the page behind the modal.
++      if (field.bottom > bounds.bottom - margin) body.scrollTop += field.bottom - bounds.bottom + margin;
++      else if (field.top < bounds.top + margin) body.scrollTop -= bounds.top + margin - field.top;
++    }
++    revealOnUpdate = false;
++  }
++  function schedule(reveal = false) {
++    revealOnUpdate ||= reveal;
++    if (frame === null) frame = win.requestAnimationFrame(update);
++  }
++  const onResize = () => schedule(true);
++  const onScroll = () => schedule(false);
++  const onFocus = () => schedule(true);
++  viewport.addEventListener('resize', onResize);
++  viewport.addEventListener('scroll', onScroll);
++  win.addEventListener('resize', onResize);
++  dialog.addEventListener('focusin', onFocus);
++  schedule(false);
++  return () => {
++    if (disposed) return;
++    disposed = true;
++    viewport.removeEventListener('resize', onResize);
++    viewport.removeEventListener('scroll', onScroll);
++    win.removeEventListener('resize', onResize);
++    dialog.removeEventListener('focusin', onFocus);
++    if (frame !== null) win.cancelAnimationFrame(frame);
++    properties.forEach((name) => dialog.style.removeProperty(name));
++  };
++}
+--- /dev/null
++++ b/tests/booking-viewport.test.mjs
+@@ -0,0 +1,77 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { fitBookingDialogToVisualViewport } from '../assets/js/booking-viewport.js';
++
++function fixture({ enabled = true, viewport = true } = {}) {
++  const visual = Object.assign(new EventTarget(), {offsetTop: 0, offsetLeft: 0, width: 390, height: 800});
++  const win = new EventTarget();
++  let frameNo = 0;
++  const frames = new Map();
++  win.visualViewport = viewport ? visual : null;
++  win.requestAnimationFrame = (f) => {const id = ++frameNo; frames.set(id, f); return id;};
++  win.cancelAnimationFrame = (id) => frames.delete(id);
++  const media = {matches: enabled};
++  win.matchMedia = () => media;
++  const props = new Map();
++  const body = {scrollTop: 0, getBoundingClientRect: () => ({top: 50, bottom: 380})};
++  const field = {getBoundingClientRect: () => ({top: 350, bottom: 410})};
++  body.contains = (el) => el === field;
++  const dialog = new EventTarget();
++  dialog.querySelector = () => body;
++  dialog.contains = (el) => el === field;
++  dialog.style = {setProperty: (k,v) => props.set(k,v), removeProperty: (k) => props.delete(k)};
++  const doc = {activeElement: field};
++  const flush = () => {const entries = [...frames.values()]; frames.clear(); entries.forEach((f) => f());};
++  return {win, visual, media, props, body, field, dialog, doc, flush, frames};
++}
++
++test('visual viewport resize and pan update dialog position', () => {
++  const f = fixture();
++  const dispose = fitBookingDialogToVisualViewport(f.dialog, f.win, f.doc);
++  f.flush();
++  assert.equal(f.props.get('--booking-vp-height'), '800px');
++  Object.assign(f.visual, {offsetTop: 42, offsetLeft: 3, width: 370, height: 420});
++  f.visual.dispatchEvent(new Event('resize')); f.flush();
++  assert.deepEqual([...f.props.values()], ['42px', '3px', '370px', '420px']);
++  assert.equal(f.body.scrollTop, 42);
++  dispose();
++});
++
++test('focus reveals obscured field in form, viewport scroll alone does not recenter', () => {
++  const f = fixture();
++  const dispose = fitBookingDialogToVisualViewport(f.dialog, f.win, f.doc); f.flush();
++  f.dialog.dispatchEvent(new Event('focusin')); f.flush();
++  assert.equal(f.body.scrollTop, 42);
++  f.visual.dispatchEvent(new Event('scroll')); f.flush();
++  assert.equal(f.body.scrollTop, 42);
++  dispose();
++});
++
++test('desktop layout is unaffected and returns after resizing', () => {
++  const f = fixture({enabled:false});
++  const dispose = fitBookingDialogToVisualViewport(f.dialog, f.win, f.doc); f.flush();
++  assert.equal(f.props.size, 0);
++  f.media.matches = true; f.win.dispatchEvent(new Event('resize')); f.flush();
++  assert.equal(f.props.get('--booking-vp-height'), '800px');
++  f.media.matches = false; f.win.dispatchEvent(new Event('resize')); f.flush();
++  assert.equal(f.props.size, 0);
++  dispose();
++});
++
++test('closing or replacing a dialog removes listeners, pending work and styles', () => {
++  const f = fixture();
++  const dispose = fitBookingDialogToVisualViewport(f.dialog, f.win, f.doc); f.flush();
++  f.visual.dispatchEvent(new Event('resize'));
++  assert.equal(f.frames.size, 1);
++  dispose(); dispose();
++  assert.equal(f.frames.size, 0);
++  assert.equal(f.props.size, 0);
++  f.visual.dispatchEvent(new Event('resize')); f.flush();
++  assert.equal(f.props.size, 0);
++});
++
++test('works without visualViewport', () => {
++  const f = fixture({viewport:false});
++  assert.doesNotThrow(() => fitBookingDialogToVisualViewport(f.dialog, f.win, f.doc)());
++  assert.equal(f.props.size, 0);
++});
