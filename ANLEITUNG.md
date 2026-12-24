@@ -1,38 +1,49 @@
-# iPhone: Mehr Platz bei der Termineingabe
+# Mobile Ansichten: Belegungsplan und Ereignisse/Erinnerungen
 
-## Änderung
+## Was geändert wird
 
-Die Ansicht zum Anlegen und Bearbeiten von Terminen nutzt auf schmalen Bildschirmen den sichtbaren Browserbereich. Der Kopf wird kompakter; Abbrechen und Speichern scrollen mit dem Formular, statt dauerhaft Platz zu belegen. Falls verfügbar, wird die `VisualViewport`-Schnittstelle berücksichtigt, damit der Dialog auf Änderungen des sichtbaren Bereichs beim Ein- und Ausblenden der Tastatur reagieren kann. Das aktuell fokussierte Eingabefeld wird bei Bedarf innerhalb des Formulars sichtbar gemacht.
+Die mobile Bedienung orientiert sich am vorhandenen Gesamtplan, ohne den separaten Belegungsplan durch diesen zu ersetzen:
 
-Die Änderung betrifft die Terminmaske, nicht andere Dialoge. Sie ändert keine Buchungs-, Mail- oder Datenbanklogik. Einen tatsächlich nutzbaren Tastaturbereich bestimmt iOS; Browser- und Tastaturleisten selbst lassen sich nicht entfernen.
+- **Belegungsplan:** kompakter Kopf; „+“ zum Anlegen für Berechtigte, „Rubriken“ zum Öffnen der Ressourcen- und Kategorienfilter und „…“ für weitere Aktionen. Die Filterauswahl bleibt beim Navigieren erhalten. Tag, Woche und Monat, Datumswahl, Druck, Export, Import und rollenabhängige Aktionen bleiben bestehen.
+- **Ereignisse/Erinnerungen:** Ein „+“ öffnet auf dem Handy die beiden vorhandenen Aktionen „Erinnerung anlegen“ und „Ereignis anlegen“. Kalendernavigation, Auswahl von Tag/Woche/Monat, Ereignisliste und Fehlerprotokoll bleiben bestehen.
+- Das Wochenraster des Belegungsplans sowie Wochen- und Monatsraster für Ereignisse erhalten auf schmalen Bildschirmen eine lesbare Mindestbreite. Sie werden bei Bedarf **innerhalb des jeweiligen Kalenders seitlich gewischt**. Die Tagesansicht der Ereignisse benötigt diese Mindestbreite nicht. Hinweise machen auf das seitliche Wischen aufmerksam.
+- Desktopansichten und die vorhandene iPhone-Termineingabe-Anpassung bleiben grundsätzlich erhalten. Es gibt keine Änderung an Datenbank, Mailversand oder Zugriffsrechten.
 
 ## Ausgangsstand und Einbau
 
-Der Patch wurde auf Basis folgender zum Erstellungszeitpunkt öffentlich verfügbaren GitHub-Dateien erstellt:
+Die drei geänderten Dateien basieren auf dem öffentlich geprüften Repository-Stand mit diesen Git-Blob-Hashes:
 
-- `assets/js/app.js`: Git-Blob `bc8ac94919d2f2ac28495d7d35b27967449eedaa`
-- `assets/css/mobile-input-optimization.css`: Git-Blob `d6f8c7cb6e18125ed23769f44d6f35d07f059ac3`
+- `assets/js/app.js`: `6f7a717e3c9be2808d2d1224dbe0d1a2f4b2f292`
+- `assets/js/annual-events.js`: `c848737e2bdc0bcf575f3a1f86ebbe0ad7f63d61`
+- `assets/css/style.css`: `82e07b0b819553ef4c26f559e621ce4e06a16962`
 
-Vor dem Einspielen den aktuellen Repository-Stand vergleichen. Bei Abweichungen nicht blind überschreiben, sondern Änderungen zusammenführen. Im vollständigen Repository auf einem neuen Branch:
+Die bereits veröffentlichte `assets/css/mobile-input-optimization.css` wurde bei den Kaskadentests berücksichtigt und bleibt unverändert. Sie enthält auch die vorherige iPhone-Termineingabe-Anpassung. Zwischenzeitliche Änderungen am Repository vor dem Einspielen vergleichen und gegebenenfalls zusammenführen.
+
+Im vollständigen Repository auf einem neuen Branch die Patchdatei anwenden:
 
 ```bash
-git apply --check /PFAD/ZUM/PAKET/iphone-termineingabe.patch
-git apply /PFAD/ZUM/PAKET/iphone-termineingabe.patch
-node --test tests/booking-viewport.test.mjs
+git apply --check /PFAD/ZUM/PAKET/mobile-plaene.patch
+git apply /PFAD/ZUM/PAKET/mobile-plaene.patch
 ```
 
-Die vollständigen Dateien sind alternativ unter ihren ursprünglichen Pfaden enthalten. Patch und vollständige Dateien nicht doppelt anwenden. **Wichtig:** `app.js`, die CSS-Datei und die neue Datei `assets/js/booking-viewport.js` zusammen veröffentlichen. Ohne die neue JavaScript-Datei kann das Laden der Anwendung fehlschlagen. Keine Datenbankmigration nötig. Nach dem Deployment gegebenenfalls Seite neu laden bzw. Browsercache berücksichtigen.
+Schlägt die Prüfung fehl, nicht erzwingen. Alternativ die drei vollständigen Dateien aus dem Paket unter ihren jeweiligen Pfaden übernehmen, aber nur nach Vergleich mit dem aktuellen Stand. Nicht beide Varianten gleichzeitig anwenden. Anschließend die Änderungen prüfen, nach eurer Freigabe veröffentlichen und die Seite auf dem Mobilgerät neu laden. Falls die alte Ansicht erscheint, Browsercache berücksichtigen.
 
-## Prüfung auf dem iPhone
+## Tests
 
-Die fünf automatisierten Tests simulieren Viewport-Änderungen und prüfen Listener-Bereinigung und Rückfallverhalten. JavaScript-Syntax und CSS wurden geprüft. Ein echter iPhone-/Safari-Test und eine Live-Veröffentlichung wurden nicht durchgeführt.
+Lokal bestanden Syntaxprüfungen, zehn Node-Tests und fünf CSS-Kaskadentests. Die neuen Tests sind im Paket enthalten. Der CSS-Test setzt `tinycss2` und `cssselect2` sowie den bestehenden Repository-Test `tests/test_annual_mobile_cascade.py` voraus. Im vollständigen Repository:
 
-Nach Einbau auf einem geeigneten iPhone in Safari prüfen:
+```bash
+node --test tests/mobile-plan-actions.test.mjs tests/annual-mobile.test.mjs
+python3 tests/test_mobile_plan_cascade.py
+python3 tests/test_annual_mobile_cascade.py
+```
 
-1. „Neuer Termin“ öffnen. Kopfzeile und Schließen-Schaltfläche müssen sichtbar und bedienbar sein.
-2. Titel antippen: Tastatur öffnen, Text eingeben und prüfen, dass das Eingabefeld sichtbar bleibt. Zu weiteren Feldern scrollen und insbesondere Notiz sowie Kontakt-E-Mail antippen.
-3. Tastatur ausblenden und wieder öffnen. Prüfen, dass der gesamte Formularinhalt sowie „Abbrechen“ und „Termin anlegen“ durch Scrollen erreichbar sind und keine Eingaben verschwinden.
-4. Bearbeiten eines vorhandenen Termins, Abbrechen und erneutes Öffnen prüfen. Ohne Freigabe keinen produktiven Termin speichern oder verändern.
-5. Zusätzlich ein schmales iPhone und falls verfügbar Android und Desktop prüfen. Bei Problemen Screenshot, iOS-Version, Browser und genaue Schritte dokumentieren; keine vertraulichen Inhalte aufnehmen.
+Diese Tests simulieren Interaktionen beziehungsweise berechnen CSS-Kaskaden; sie sind **kein tatsächlicher Browser- oder iPhone-Test**. Die Seite wurde nicht live geändert.
 
-Die Darstellung bei iOS-Tastaturen und Browserleisten kann je nach iOS-Version variieren. Die Lösung vor produktiver Nutzung auf einem echten Gerät verifizieren.
+## Prüfung auf dem iPhone nach Einbau
+
+1. Belegungsplan in Tag, Woche und Monat öffnen. Datum, Vor/Zurück und „Heute“ prüfen. Im Wochenraster zur Seite wischen und einen vorhandenen Eintrag öffnen.
+2. „Rubriken“ öffnen, eine Ressource oder Kategorie filtern und die Ansicht wechseln: Die Filterauswahl und der geöffnete Filterbereich sollen erhalten bleiben. Danach die ursprüngliche Auswahl wiederherstellen.
+3. „…“ öffnen und prüfen, dass Gesamtplan, Export und Druck sowie berechtigte Aktionen erreichbar sind. Als berechtigter Nutzer „+“ öffnen und **abbrechen**, ohne einen produktiven Termin anzulegen.
+4. Ereignisse öffnen: „+“ und beide Anlegeaktionen prüfen, jeweils ohne zu speichern. Tag, Woche, Monat, Datumswahl, seitliches Wischen und Bearbeiten eines bestehenden Ereignisses testen, ohne Änderungen zu speichern. Liste und Fehlerprotokoll müssen erreichbar bleiben.
+5. Hoch- und Querformat, einen schmalen Bildschirm und nach Möglichkeit auch Desktop kontrollieren. Bei Auffälligkeiten Screenshot und iOS-/Browser-Version dokumentieren; keine vertraulichen Daten aufnehmen.

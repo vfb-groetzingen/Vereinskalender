@@ -1,0 +1,402 @@
+--- a/assets/js/app.js
++++ b/assets/js/app.js
+@@ -41,6 +41,7 @@
+   combinedRange: 'week',
+   combinedAnchor: new Date(),
+   mobileFiltersOpen: false,
++  planMobileFiltersOpen: false,
+   hiddenRes: new Set(),
+   catFilter: '',
+   notice: null,
+@@ -720,6 +721,7 @@
+       const open = panel.classList.toggle('is-mobile-open');
+       button.setAttribute('aria-expanded', String(open));
+       if (panel.id === 'combined-filter-options') S.mobileFiltersOpen = open;
++      if (panel.id === 'plan-filter-options') S.planMobileFiltersOpen = open;
+     };
+   });
+ }
+@@ -829,7 +831,7 @@
+     }).join('');
+     return `<div class="week-group-title" role="rowheader">${title}</div>${rows}`;
+   }).join('');
+-  return `<div class="week-board" role="table" aria-label="Belegungsplan von Montag bis Sonntag">
++  return `<div class="week-board" role="table" tabindex="0" aria-label="Belegungsplan von Montag bis Sonntag, bei Bedarf seitlich scrollen">
+     <div class="week-grid-header" role="row">
+       <div class="week-resource-head" role="columnheader">Platz / Raum</div>${headers}
+     </div>${groupRows || '<p class="empty">Keine Räume oder Plätze vorhanden.</p>'}
+@@ -992,6 +994,23 @@
+ }
+ 
+ // ---------- Belegungsplan ----------
++// Shared header keeps mobile controls identical in all three plan views.
++function planHeader(defaultIntro) {
++  return `<header class="page-head plan-page-head"><div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || defaultIntro)}</p></div>
++    ${isEditor() ? '<button type="button" class="btn btn-primary mobile-disclosure-toggle plan-icon-button" id="plan-new-mobile" aria-label="Neuer Termin" title="Neuer Termin"><span aria-hidden="true">+</span></button>' : ''}
++    <button type="button" class="btn mobile-disclosure-toggle plan-filter-button" data-mobile-toggle="plan-filter-options" aria-controls="plan-filter-options" aria-expanded="${S.planMobileFiltersOpen}">Rubriken</button>
++    <button type="button" class="btn mobile-disclosure-toggle plan-icon-button" data-mobile-toggle="plan-actions" aria-controls="plan-actions" aria-expanded="false" aria-label="Weitere Aktionen" title="Weitere Aktionen"><span aria-hidden="true">⋯</span></button>
++    <div id="plan-actions" class="page-actions plan-actions mobile-disclosure">
++      <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
++      <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
++      <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
++      ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
++      ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
++      ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
++    </div>
++  </header>`;
++}
++
+ async function renderPlan() {
+   const range = planRange();
+   S.bookings = await S.store.getBookings({ from: range.from, to: range.to });
+@@ -1000,17 +1019,8 @@
+     const visible = S.resources.filter((r) => !S.hiddenRes.has(r.id));
+     const rubriken = S.resources.map((r) => `<li><label class="check"><input type="checkbox" data-res-toggle="${esc(r.id)}" ${S.hiddenRes.has(r.id) ? '' : 'checked'}><span class="chip" style="background:${esc(r.color)}" aria-hidden="true"></span><span>${esc(r.name)}</span></label></li>`).join('');
+     app.innerHTML = `
+-      <header class="page-head"><div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || 'Monatsübersicht aller Räume und Plätze.')}</p></div>
+-        <div class="page-actions">
+-          <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
+-          <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
+-          <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
+-          ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
+-          ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
+-          ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
+-        </div>
+-      </header>
+-      <div class="plan-layout"><aside class="sidebar" aria-label="Filter">
++      ${planHeader('Monatsübersicht aller Räume und Plätze.')}
++      <div class="plan-layout"><aside id="plan-filter-options" class="sidebar plan-filters mobile-disclosure ${S.planMobileFiltersOpen ? 'is-mobile-open' : ''}" aria-label="Filter">
+         <section class="filter-box"><h2>Räume und Plätze</h2><div class="filter-actions"><button type="button" class="link-btn" id="show-all">Alle einblenden</button><button type="button" class="link-btn" id="hide-all">Alle ausblenden</button></div><ul class="check-list">${rubriken}</ul></section>
+         <section class="filter-box"><h2><label for="cat-filter">Kategorie</label></h2><select id="cat-filter" class="input"><option value="">Alle Kategorien</option>${S.categories.map((c) => `<option value="${esc(c.id)}" ${S.catFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></section>
+       </aside><section class="plan-main">
+@@ -1029,19 +1039,9 @@
+         <span class="chip" style="background:${esc(r.color)}" aria-hidden="true"></span>
+         <span>${esc(r.name)}</span></label></li>`).join('');
+     app.innerHTML = `
+-      <header class="page-head">
+-        <div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || 'Wochenübersicht von Montag bis Sonntag. Farbe am Eintrag = Kategorie.')}</p></div>
+-        <div class="page-actions">
+-          <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
+-          <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
+-          <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
+-          ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
+-          ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
+-          ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
+-        </div>
+-      </header>
++      ${planHeader('Wochenübersicht von Montag bis Sonntag. Farbe am Eintrag = Kategorie.')}
+       <div class="plan-layout">
+-        <aside class="sidebar" aria-label="Filter">
++        <aside id="plan-filter-options" class="sidebar plan-filters mobile-disclosure ${S.planMobileFiltersOpen ? 'is-mobile-open' : ''}" aria-label="Filter">
+           <section class="filter-box">
+             <h2>Rubriken</h2>
+             <div class="filter-actions"><button type="button" class="link-btn" id="show-all">Alle einblenden</button><button type="button" class="link-btn" id="hide-all">Alle ausblenden</button></div>
+@@ -1060,6 +1060,7 @@
+             <p class="range-label" aria-live="polite">${esc(label)}</p>
+             <div class="btn-group" role="group" aria-label="Zeitraum">${['day','week','month'].map((v) => `<button type="button" class="btn ${S.planRange === v ? 'btn-active' : ''}" data-prange="${v}" aria-pressed="${S.planRange === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div>
+           </div>
++          <p class="plan-scroll-hint">Plan seitlich wischen, um alle Tage zu sehen.</p>
+           ${planWeekBoard(range, groups)}
+         </section>
+       </div>`;
+@@ -1109,19 +1110,9 @@
+       <span>${esc(r.name)}</span></label></li>`).join('');
+ 
+   app.innerHTML = `
+-    <header class="page-head">
+-      <div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || 'Plätze und Räume nach Datum und Uhrzeit. Farbe = Rubrik, linker Rand = Kategorie.')}</p></div>
+-      <div class="page-actions">
+-        <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
+-          <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
+-          <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
+-        ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
+-        ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
+-        ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
+-      </div>
+-    </header>
++    ${planHeader('Plätze und Räume nach Datum und Uhrzeit. Farbe = Rubrik, linker Rand = Kategorie.')}
+     <div class="plan-layout">
+-      <aside class="sidebar" aria-label="Filter">
++      <aside id="plan-filter-options" class="sidebar plan-filters mobile-disclosure ${S.planMobileFiltersOpen ? 'is-mobile-open' : ''}" aria-label="Filter">
+         <section class="filter-box">
+           <h2>Rubriken</h2>
+           <div class="filter-actions"><button type="button" class="link-btn" id="show-all">Alle einblenden</button><button type="button" class="link-btn" id="hide-all">Alle ausblenden</button></div>
+@@ -1162,6 +1153,7 @@
+ }
+ 
+ function bindPlan() {
++  bindMobileDisclosures();
+   const shift = (n) => {
+     if (S.planRange === 'month') S.planAnchor = new Date(S.planAnchor.getFullYear(), S.planAnchor.getMonth() + n, 1);
+     else S.planAnchor = L.addDays(S.planAnchor, (S.planRange === 'day' ? 1 : 7) * n);
+@@ -1206,6 +1198,7 @@
+   }));
+   const ib = $('#btn-import-plan'); if (ib) ib.onclick = () => openImport(null);
+   const nb = $('#btn-new-plan'); if (nb) nb.onclick = () => openBookingForm({ resource_id: S.resources[0]?.id, date: S.planAnchor });
++  const mobileNew = $('#plan-new-mobile'); if (mobileNew) mobileNew.onclick = () => nb?.click();
+ }
+ 
+ // ---------- Dialoge ----------
+--- a/assets/js/annual-events.js
++++ b/assets/js/annual-events.js
+@@ -170,6 +170,21 @@
+       drawCalendar(app, store, setNotice);
+     };
+   });
++}
++
++// On mobile the create controls fold away, just like the Gesamtplan actions.
++function annualHeader() {
++  return `<section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div>
++    <button type="button" class="btn btn-primary mobile-disclosure-toggle annual-create-toggle" id="annual-create-toggle" aria-label="Ereignis oder Erinnerung anlegen" aria-controls="annual-create-actions" aria-expanded="false" title="Ereignis oder Erinnerung anlegen"><span aria-hidden="true">+</span></button>
++    <div id="annual-create-actions" class="annual-hero-actions mobile-disclosure"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section>`;
++}
++function bindAnnualCreateMenu(app) {
++  const button = app.querySelector('#annual-create-toggle');
++  const panel = app.querySelector('#annual-create-actions');
++  button.onclick = () => {
++    const open = panel.classList.toggle('is-mobile-open');
++    button.setAttribute('aria-expanded', String(open));
++  };
+ }
+ 
+ function drawAnnualRangeView(app, store, setNotice) {
+@@ -190,7 +205,8 @@
+   }).join('');
+   const title = annualView === 'day' ? start.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }) : `${days[0].toLocaleDateString('de-DE')} – ${days[6].toLocaleDateString('de-DE')}`;
+   const inputDate = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-${String(monthCursor.getDate()).padStart(2, '0')}`;
+-  app.innerHTML = `<section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div><div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section><section class="section annual-section"><div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(title)}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${inputDate}"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day','week','month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div><div class="annual-calendar annual-range-calendar" style="--annual-cols:${days.length}" role="grid">${days.map((day, i) => `<div class="annual-weekday ${keys[i] === todayKey ? 'is-today' : ''}">${day.toLocaleDateString('de-DE', { weekday: 'short' })}</div>`).join('')}${cells}</div><h2 class="annual-list-heading">Ereignisse im gewählten Zeitraum</h2>${visible.length ? `<ul class="annual-event-list">${visible.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse im gewählten Zeitraum.</p>'}</section><section class="section annual-error-panel"><div class="annual-error-head"><div><h2>Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div><div id="annual-errors-list"><p class="muted">Fehlerprotokoll wird geladen …</p></div></section>`;
++  app.innerHTML = `${annualHeader()}<section class="section annual-section"><div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(title)}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${inputDate}"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day','week','month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div>${annualView === 'week' ? '<p class="annual-scroll-hint">Kalender seitlich wischen, um alle Tage zu sehen.</p>' : ''}<div class="annual-calendar-viewport" role="region" tabindex="0" aria-label="Ereigniskalender, bei Bedarf seitlich scrollen"><div class="annual-calendar annual-range-calendar ${annualView === 'week' ? 'annual-week-range' : 'annual-day-range'}" style="--annual-cols:${days.length}" role="grid">${days.map((day, i) => `<div class="annual-weekday ${keys[i] === todayKey ? 'is-today' : ''}">${day.toLocaleDateString('de-DE', { weekday: 'short' })}</div>`).join('')}${cells}</div></div><h2 class="annual-list-heading">Ereignisse im gewählten Zeitraum</h2>${visible.length ? `<ul class="annual-event-list">${visible.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse im gewählten Zeitraum.</p>'}</section><section class="section annual-error-panel"><div class="annual-error-head"><div><h2>Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div><div id="annual-errors-list"><p class="muted">Fehlerprotokoll wird geladen …</p></div></section>`;
++  bindAnnualCreateMenu(app);
+   app.querySelector('#annual-prev').onclick = () => { monthCursor.setDate(monthCursor.getDate() - (annualView === 'day' ? 1 : 7)); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-next').onclick = () => { monthCursor.setDate(monthCursor.getDate() + (annualView === 'day' ? 1 : 7)); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(); drawCalendar(app, store, setNotice); };
+@@ -230,15 +246,15 @@
+     cells.push(`<div class="annual-day ${isToday ? 'is-today' : ''}" data-month="${monthCursor.getMonth() + 1}" data-day="${day}"><button type="button" class="annual-day-number annual-date-button" data-annual-date="${dateStr}" aria-label="${day}.${monthCursor.getMonth() + 1}.${monthCursor.getFullYear()} in Tagesansicht öffnen">${day}</button>${events.map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`);
+   }
+   app.innerHTML = `
+-    <section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div>
+-      <div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section>
++    ${annualHeader()}
+     <section class="section annual-section">
+       <div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(monthName(monthCursor))}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-01"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day', 'week', 'month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div>
+       <p class="hint">Datum auswählen für die Tagesansicht. Doppelklick oder Rechtsklick auf ein freies Datumsfeld legt dort ein Ereignis an.</p>
+-      <div class="annual-calendar" role="grid" aria-label="Kalender für ${esc(monthName(monthCursor))}">
++      <p class="annual-scroll-hint">Kalender seitlich wischen, um alle Tage zu sehen.</p>
++      <div class="annual-calendar-viewport" role="region" tabindex="0" aria-label="Ereigniskalender, bei Bedarf seitlich scrollen"><div class="annual-calendar" role="grid" aria-label="Kalender für ${esc(monthName(monthCursor))}">
+         ${['Mo','Di','Mi','Do','Fr','Sa','So'].map((day) => `<div class="annual-weekday" role="columnheader">${day}</div>`).join('')}
+         ${cells.join('')}
+-      </div>
++      </div></div>
+       <h2 class="annual-list-heading">Ereignisse im ${esc(monthName(monthCursor))}</h2>
+       ${monthEvents.length ? `<ul class="annual-event-list">${monthEvents.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse in diesem Monat.</p>'}
+     </section>
+@@ -246,6 +262,7 @@
+       <div class="annual-error-head"><div><h2 id="annual-errors-title">Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div>
+       <div id="annual-errors-list" aria-live="polite"><p class="muted">Fehlerprotokoll wird geladen …</p></div>
+     </section>`;
++  bindAnnualCreateMenu(app);
+   app.querySelector('#annual-prev').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() - 1); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-next').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() + 1); drawCalendar(app, store, setNotice); };
+   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(new Date().getFullYear(), new Date().getMonth(), 1); drawCalendar(app, store, setNotice); };
+--- a/assets/css/style.css
++++ b/assets/css/style.css
+@@ -865,3 +865,47 @@
+   #annual-event-dialog .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+   #annual-event-dialog .dialog-actions { position: sticky; bottom: 0; z-index: 5; padding: .45rem .75rem; background: var(--surface); border-top: 1px solid var(--border); }
+ }
++
++/* Kompakte Mobilansichten fuer Belegungsplan und Ereignisse, wie im Gesamtplan. */
++.plan-scroll-hint, .annual-scroll-hint { display: none; }
++.annual-calendar-viewport { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
++.annual-calendar-viewport:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
++@media screen and (max-width: 640px),
++       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
++  .plan-scroll-hint, .annual-scroll-hint { display: block; margin: .2rem 0; color: var(--muted); font-size: .73rem; }
++  body.booking-plan-active .main { padding: .3rem .35rem 1rem; }
++  #app .plan-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .35rem; }
++  #app .plan-page-head > div:first-child { flex: 1 1 0; min-width: 0; }
++  #app .plan-page-head > div:first-child > .muted { display: none; }
++  #app .plan-page-head h1 { margin: 0; font-size: 1.05rem; line-height: 1.15; overflow-wrap: anywhere; }
++  #app .plan-page-head > .plan-icon-button { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 1.35rem; }
++  #app .plan-page-head > .plan-filter-button { flex: 0 0 auto; min-height: 44px; padding: .35rem .5rem; font-size: .8rem; }
++  #app .plan-page-head > .plan-actions.is-mobile-open { flex: 0 0 100%; }
++  #app .plan-layout { gap: .35rem; }
++  #app .plan-filters { gap: .35rem; }
++  #app .plan-filters .filter-box { padding: .65rem .75rem; }
++  #app .plan-filters .check { min-height: 40px; }
++  #app .plan-main .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem; padding: .3rem; margin: 0 0 .35rem; }
++  #app .plan-main .toolbar > .btn-group { width: auto; min-width: 0; flex: none; }
++  #app .plan-main .toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; justify-self: start; }
++  #app .plan-main .toolbar .date-pick { grid-column: 2; grid-row: 1; width: auto; min-width: 0; }
++  #app .plan-main .toolbar .date-pick .input { width: 8.5rem; max-width: 100%; min-width: 0; min-height: 40px; padding: .25rem; font-size: 16px; }
++  #app .plan-main .toolbar .range-label { grid-column: 1; grid-row: 2; order: initial; min-width: 0; margin: 0; font-size: .73rem; line-height: 1.15; overflow-wrap: anywhere; }
++  #app .plan-main .toolbar > .btn-group:last-child { grid-column: 2; grid-row: 2; justify-self: end; }
++  #app .plan-main .toolbar > .btn-group .btn { flex: 0 0 auto; min-width: 0; min-height: 40px; padding: .3rem .45rem; font-size: .78rem; white-space: nowrap; }
++  /* Wochentage bleiben lesbar; das Raster ist horizontal innerhalb des Plans wischbar. */
++  #app .plan-main .week-grid-header, #app .plan-main .week-resource-row { min-width: 680px; }
++  #app .annual-hero { justify-content: flex-start; }
++  #app .annual-hero > div:first-child { flex: 1 1 0; }
++  #app .annual-hero > .annual-create-toggle { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 1.35rem; }
++  #app .annual-hero-actions.is-mobile-open { display: flex; flex: 0 0 100%; width: 100%; }
++  /* Tagesansicht passt ohne Seitwaerts-Scrollen; Woche und Monat bleiben lesbar. */
++  #app .annual-calendar-viewport > .annual-calendar:not(.annual-day-range) { min-width: 560px; }
++}
++@media screen and (orientation: landscape) and (min-width: 641px) and (max-width: 1024px) and (max-height: 500px) {
++  #app .plan-main .toolbar { grid-template-columns: auto minmax(0, 1fr) auto auto; }
++  #app .plan-main .toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; }
++  #app .plan-main .toolbar .range-label { grid-column: 2; grid-row: 1; text-align: center; }
++  #app .plan-main .toolbar .date-pick { grid-column: 3; grid-row: 1; }
++  #app .plan-main .toolbar > .btn-group:last-child { grid-column: 4; grid-row: 1; }
++}
+--- /dev/null
++++ b/tests/mobile-plan-actions.test.mjs
+@@ -0,0 +1,77 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import vm from 'node:vm';
++const plan = readFileSync(new URL('../assets/js/app.js', import.meta.url), 'utf8');
++const annual = readFileSync(new URL('../assets/js/annual-events.js', import.meta.url), 'utf8');
++const planHeader = plan.slice(plan.indexOf('function planHeader('), plan.indexOf('async function renderPlan('));
++const disclosures = plan.slice(plan.indexOf('function bindMobileDisclosures('), plan.indexOf('function bindRoomControls('));
++const annualMenu = annual.slice(annual.indexOf('function annualHeader('), annual.indexOf('function drawAnnualRangeView('));
++
++test('plan header retains all original actions and exposes mobile controls to editors', () => {
++  const context = {S:{publicContent:null,planMobileFiltersOpen:false,store:{isAdmin:()=>true}}, isEditor:()=>true, esc:x=>x, BASE:'/Vereinskalender'};
++  vm.runInNewContext(`${planHeader}\n result = planHeader('Text');`, context);
++  for(const s of ['plan-filter-options','plan-actions','plan-new-mobile','btn-new-plan','btn-import-plan','data-bulk-delete','data-export-target','data-print-view','/belegungsplan/gesamt','aria-expanded="false"']) assert.ok(context.result.includes(s),s);
++});
++
++test('plan header does not add editor controls for visitors', () => {
++  const context = {S:{publicContent:null,planMobileFiltersOpen:true,store:{isAdmin:()=>false}}, isEditor:()=>false, esc:x=>x, BASE:''};
++  vm.runInNewContext(`${planHeader}\n result = planHeader('Text');`, context);
++  assert.ok(context.result.includes('aria-expanded="true"'));
++  for(const id of ['plan-new-mobile','btn-new-plan','btn-import-plan','data-bulk-delete']) assert.ok(!context.result.includes(id),id);
++  assert.ok(context.result.includes('plan-filter-options'));
++});
++
++test('mobile disclosure changes aria state and remembers plan filter across redraws', () => {
++  const classes = new Set();
++  const panel={id:'plan-filter-options', classList:{toggle:(x)=>{if(classes.has(x)){classes.delete(x);return false;}classes.add(x);return true;}}};
++  const button={dataset:{mobileToggle:'plan-filter-options'}, setAttribute:(name,value)=>button[name]=value};
++  const S={mobileFiltersOpen:false,planMobileFiltersOpen:false};
++  const document={querySelectorAll:()=>[button],getElementById:()=>panel};
++  const ctx={document,S};vm.runInNewContext(`${disclosures}\n bindMobileDisclosures();`,ctx);
++  button.onclick(); assert.equal(button['aria-expanded'],'true'); assert.equal(S.planMobileFiltersOpen,true); assert.equal(S.mobileFiltersOpen,false);
++  button.onclick(); assert.equal(button['aria-expanded'],'false'); assert.equal(S.planMobileFiltersOpen,false);
++});
++
++test('all three plan views retain the same filter and rendering entry points', () => {
++  const render = plan.slice(plan.indexOf('async function renderPlan('),plan.indexOf('function bindPlan('));
++  assert.equal((render.match(/\$\{planHeader\(/g)||[]).length,3);
++  assert.equal((render.match(/id="plan-filter-options"/g)||[]).length,3);
++  for(const fn of ['planMonthGrid(range, S.bookings)','planWeekBoard(range, groups)','class="timeline"']) assert.ok(render.includes(fn));
++  assert.match(plan,/mobileNew\.onclick = \(\) => nb\?\.click\(\)/);
++  for(const control of ['#p-prev','#p-next','#p-today','#p-date','#show-all','#hide-all','#cat-filter']) assert.ok(plan.includes(control),control);
++});
++
++test('event create menu preserves both existing actions and opens accessibly', () => {
++  const classes=new Set(); const panel={classList:{toggle:x=>{if(classes.has(x)){classes.delete(x);return false;}classes.add(x);return true;}}};
++  const button={setAttribute:(name,value)=>button[name]=value};
++  const app={querySelector:s=>s==='#annual-create-toggle'?button:panel}; const context={app};
++  vm.runInNewContext(`${annualMenu}\n result=annualHeader(); bindAnnualCreateMenu(app);`,context);
++  assert.match(context.result,/id="annual-reminder-new"/);assert.match(context.result,/id="annual-new"/);
++  button.onclick();assert.equal(button['aria-expanded'],'true');button.onclick();assert.equal(button['aria-expanded'],'false');
++  assert.equal((annual.match(/bindAnnualCreateMenu\(app\);/g)||[]).length,2);
++});
++
++test('event day, week and month retain their navigation and day selection', () => {
++  for(const text of ['annual-day-range','annual-week-range','annual-calendar-viewport','data-annual-view','bindAnnualDateButtons(app, store, setNotice)','data-edit-event','annual-errors-refresh']) assert.ok(annual.includes(text),text);
++  assert.equal((annual.match(/class="annual-calendar-viewport"/g)||[]).length,2);
++});
++
++test('range and month views render and wire their original create buttons', () => {
++  const helpers = annual.slice(annual.indexOf('function bindAnnualDateButtons('), annual.indexOf('async function loadErrorLog('));
++  for(const view of ['day','week','month']) {
++    const nodes=new Map();const makeNode=()=>({dataset:{},setAttribute(){},addEventListener(){},classList:{toggle(){return true;}}});
++    const app={innerHTML:'',querySelector:s=>{if(!nodes.has(s))nodes.set(s,makeNode());return nodes.get(s);},querySelectorAll:()=>[]};
++    const ctx={app,store:{},setNotice:()=>{},opened:[],console};
++    const prefix=`let monthCursor=new Date(2026,5,10); let annualView=${JSON.stringify(view)}; let currentEvents=[];
++      function esc(v){return String(v)} function monthName(d){return d.toLocaleDateString('de-DE',{month:'long',year:'numeric'})}
++      function loadErrorLog(){} function openEventForm(...x){opened.push(x)};`;
++    vm.runInNewContext(`${prefix}\n${helpers}\ndrawCalendar(app,store,setNotice);`,ctx);
++    assert.match(ctx.app.innerHTML,/annual-calendar-viewport/);
++    assert.match(ctx.app.innerHTML,/id="annual-create-toggle"/);
++    nodes.get('#annual-reminder-new').onclick(); nodes.get('#annual-new').onclick();
++    assert.equal(ctx.opened.length,2);
++    assert.equal(ctx.opened[0][5],true);
++    if(view==='day') {assert.equal(ctx.opened[0][4].month,6);assert.equal(ctx.opened[0][4].day,10);}
++  }
++});
+--- /dev/null
++++ b/tests/test_mobile_plan_cascade.py
+@@ -0,0 +1,68 @@
++"""Prueft CSS-Kaskade und wichtige Zustaende, ersetzt keinen Geraetetest."""
++import re, unittest
++from pathlib import Path
++import tinycss2, cssselect2
++from lxml import html
++from test_annual_mobile_cascade import media_matches
++ROOT = Path(__file__).resolve().parents[1]
++
++def compute(width, height):
++    matcher = cssselect2.Matcher(); order=0
++    def collect(rules):
++        nonlocal order
++        for rule in rules:
++            if rule.type == 'at-rule' and rule.lower_at_keyword == 'media' and rule.content is not None:
++                if media_matches(rule.prelude, width, height): collect(tinycss2.parse_rule_list(rule.content, skip_whitespace=True, skip_comments=True))
++            elif rule.type == 'qualified-rule':
++                try: selectors=cssselect2.compile_selector_list(tinycss2.serialize(rule.prelude))
++                except cssselect2.SelectorError: continue
++                declarations=[x for x in tinycss2.parse_declaration_list(rule.content,skip_whitespace=True,skip_comments=True) if x.type=='declaration']
++                for selector in selectors:
++                    order+=1; matcher.add_selector(selector,(order,declarations))
++    for sheet in ['style.css','mobile-input-optimization.css']:
++        collect(tinycss2.parse_stylesheet((ROOT/'assets/css'/sheet).read_text(),skip_whitespace=True,skip_comments=True))
++    doc=html.fromstring('''<html><body class="booking-plan-active"><div id="app">
++      <header class="page-head plan-page-head"><div><h1>Titel</h1></div><div id="closed-actions" class="page-actions plan-actions mobile-disclosure"></div><div id="open-actions" class="page-actions plan-actions mobile-disclosure is-mobile-open"></div></header>
++      <aside id="closed-filter" class="sidebar plan-filters mobile-disclosure"></aside><aside id="open-filter" class="sidebar plan-filters mobile-disclosure is-mobile-open"></aside>
++      <section class="plan-main"><div id="plan-toolbar" class="toolbar"><div id="plan-nav" class="btn-group"></div><label class="date-pick"><input class="input"></label><p class="range-label"></p><div class="btn-group"></div></div><div class="week-board"><div id="week-row" class="week-resource-row"></div></div></section>
++      <section class="hero annual-hero"><div></div><button id="annual-toggle" class="mobile-disclosure-toggle"></button><div id="annual-closed" class="annual-hero-actions mobile-disclosure"></div><div id="annual-open" class="annual-hero-actions mobile-disclosure is-mobile-open"></div></section>
++      <section class="annual-section"><div class="annual-calendar-viewport"><div id="annual-month" class="annual-calendar"></div></div><div class="annual-calendar-viewport"><div id="annual-day" class="annual-calendar annual-range-calendar annual-day-range"></div></div></section>
++      </div></body></html>''')
++    result={}
++    for node in cssselect2.ElementWrapper.from_html_root(doc).iter_subtree():
++        name=node.etree_element.get('id')
++        if not name: continue
++        props={}
++        for specificity, _, pseudo, payload in matcher.match(node):
++            if pseudo: continue
++            source, declarations=payload
++            for decl in declarations:
++                rank=(decl.important,specificity,source)
++                if decl.lower_name not in props or rank>=props[decl.lower_name][0]: props[decl.lower_name]=(rank,tinycss2.serialize(decl.value).strip())
++        result[name]={k:v[1] for k,v in props.items()}
++    return result
++
++class MobilePlanCascade(unittest.TestCase):
++    def test_mobile_portrait_and_landscape(self):
++        for w,h in [(320,568),(390,844),(844,390),(568,320)]:
++            with self.subTest(width=w,height=h):
++                c=compute(w,h)
++                self.assertEqual(c['closed-actions']['display'],'none')
++                self.assertNotEqual(c['open-actions'].get('display'),'none')
++                self.assertEqual(c['closed-filter']['display'],'none')
++                self.assertNotEqual(c['open-filter'].get('display'),'none')
++                self.assertEqual(c['annual-closed']['display'],'none')
++                self.assertEqual(c['annual-open']['display'],'flex')
++                self.assertEqual(c['plan-toolbar']['display'],'grid')
++                self.assertEqual(c['week-row']['min-width'],'680px')
++                self.assertEqual(c['annual-month']['min-width'],'560px')
++                self.assertNotEqual(c['annual-day'].get('min-width'),'560px')
++    def test_desktop_controls_remain_visible(self):
++        c=compute(1440,900)
++        self.assertNotEqual(c['closed-actions'].get('display'),'none')
++        self.assertNotEqual(c['closed-filter'].get('display'),'none')
++        self.assertNotEqual(c['annual-closed'].get('display'),'none')
++        self.assertEqual(c['annual-toggle']['display'],'none')
++        self.assertNotEqual(c['week-row'].get('min-width'),'680px')
++
++if __name__ == '__main__': unittest.main()
