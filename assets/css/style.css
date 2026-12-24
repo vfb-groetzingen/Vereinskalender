@@ -865,3 +865,47 @@ textarea.input { resize: vertical; }
   #annual-event-dialog .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   #annual-event-dialog .dialog-actions { position: sticky; bottom: 0; z-index: 5; padding: .45rem .75rem; background: var(--surface); border-top: 1px solid var(--border); }
 }
+
+/* Kompakte Mobilansichten fuer Belegungsplan und Ereignisse, wie im Gesamtplan. */
+.plan-scroll-hint, .annual-scroll-hint { display: none; }
+.annual-calendar-viewport { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.annual-calendar-viewport:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media screen and (max-width: 640px),
+       screen and (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  .plan-scroll-hint, .annual-scroll-hint { display: block; margin: .2rem 0; color: var(--muted); font-size: .73rem; }
+  body.booking-plan-active .main { padding: .3rem .35rem 1rem; }
+  #app .plan-page-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .35rem; }
+  #app .plan-page-head > div:first-child { flex: 1 1 0; min-width: 0; }
+  #app .plan-page-head > div:first-child > .muted { display: none; }
+  #app .plan-page-head h1 { margin: 0; font-size: 1.05rem; line-height: 1.15; overflow-wrap: anywhere; }
+  #app .plan-page-head > .plan-icon-button { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 1.35rem; }
+  #app .plan-page-head > .plan-filter-button { flex: 0 0 auto; min-height: 44px; padding: .35rem .5rem; font-size: .8rem; }
+  #app .plan-page-head > .plan-actions.is-mobile-open { flex: 0 0 100%; }
+  #app .plan-layout { gap: .35rem; }
+  #app .plan-filters { gap: .35rem; }
+  #app .plan-filters .filter-box { padding: .65rem .75rem; }
+  #app .plan-filters .check { min-height: 40px; }
+  #app .plan-main .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem; padding: .3rem; margin: 0 0 .35rem; }
+  #app .plan-main .toolbar > .btn-group { width: auto; min-width: 0; flex: none; }
+  #app .plan-main .toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; justify-self: start; }
+  #app .plan-main .toolbar .date-pick { grid-column: 2; grid-row: 1; width: auto; min-width: 0; }
+  #app .plan-main .toolbar .date-pick .input { width: 8.5rem; max-width: 100%; min-width: 0; min-height: 40px; padding: .25rem; font-size: 16px; }
+  #app .plan-main .toolbar .range-label { grid-column: 1; grid-row: 2; order: initial; min-width: 0; margin: 0; font-size: .73rem; line-height: 1.15; overflow-wrap: anywhere; }
+  #app .plan-main .toolbar > .btn-group:last-child { grid-column: 2; grid-row: 2; justify-self: end; }
+  #app .plan-main .toolbar > .btn-group .btn { flex: 0 0 auto; min-width: 0; min-height: 40px; padding: .3rem .45rem; font-size: .78rem; white-space: nowrap; }
+  /* Wochentage bleiben lesbar; das Raster ist horizontal innerhalb des Plans wischbar. */
+  #app .plan-main .week-grid-header, #app .plan-main .week-resource-row { min-width: 680px; }
+  #app .annual-hero { justify-content: flex-start; }
+  #app .annual-hero > div:first-child { flex: 1 1 0; }
+  #app .annual-hero > .annual-create-toggle { flex: 0 0 44px; min-width: 44px; min-height: 44px; padding: 0; font-size: 1.35rem; }
+  #app .annual-hero-actions.is-mobile-open { display: flex; flex: 0 0 100%; width: 100%; }
+  /* Tagesansicht passt ohne Seitwaerts-Scrollen; Woche und Monat bleiben lesbar. */
+  #app .annual-calendar-viewport > .annual-calendar:not(.annual-day-range) { min-width: 560px; }
+}
+@media screen and (orientation: landscape) and (min-width: 641px) and (max-width: 1024px) and (max-height: 500px) {
+  #app .plan-main .toolbar { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  #app .plan-main .toolbar > .btn-group:first-child { grid-column: 1; grid-row: 1; }
+  #app .plan-main .toolbar .range-label { grid-column: 2; grid-row: 1; text-align: center; }
+  #app .plan-main .toolbar .date-pick { grid-column: 3; grid-row: 1; }
+  #app .plan-main .toolbar > .btn-group:last-child { grid-column: 4; grid-row: 1; }
+}
