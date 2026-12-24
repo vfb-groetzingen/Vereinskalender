@@ -172,6 +172,21 @@ function bindAnnualDateButtons(app, store, setNotice) {
   });
 }
 
+// On mobile the create controls fold away, just like the Gesamtplan actions.
+function annualHeader() {
+  return `<section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div>
+    <button type="button" class="btn btn-primary mobile-disclosure-toggle annual-create-toggle" id="annual-create-toggle" aria-label="Ereignis oder Erinnerung anlegen" aria-controls="annual-create-actions" aria-expanded="false" title="Ereignis oder Erinnerung anlegen"><span aria-hidden="true">+</span></button>
+    <div id="annual-create-actions" class="annual-hero-actions mobile-disclosure"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section>`;
+}
+function bindAnnualCreateMenu(app) {
+  const button = app.querySelector('#annual-create-toggle');
+  const panel = app.querySelector('#annual-create-actions');
+  button.onclick = () => {
+    const open = panel.classList.toggle('is-mobile-open');
+    button.setAttribute('aria-expanded', String(open));
+  };
+}
+
 function drawAnnualRangeView(app, store, setNotice) {
   const base = new Date(monthCursor);
   const start = annualView === 'day' ? base : new Date(base.getFullYear(), base.getMonth(), base.getDate() - ((base.getDay() + 6) % 7));
@@ -190,7 +205,8 @@ function drawAnnualRangeView(app, store, setNotice) {
   }).join('');
   const title = annualView === 'day' ? start.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }) : `${days[0].toLocaleDateString('de-DE')} – ${days[6].toLocaleDateString('de-DE')}`;
   const inputDate = `${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-${String(monthCursor.getDate()).padStart(2, '0')}`;
-  app.innerHTML = `<section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div><div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section><section class="section annual-section"><div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(title)}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${inputDate}"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day','week','month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div><div class="annual-calendar annual-range-calendar" style="--annual-cols:${days.length}" role="grid">${days.map((day, i) => `<div class="annual-weekday ${keys[i] === todayKey ? 'is-today' : ''}">${day.toLocaleDateString('de-DE', { weekday: 'short' })}</div>`).join('')}${cells}</div><h2 class="annual-list-heading">Ereignisse im gewählten Zeitraum</h2>${visible.length ? `<ul class="annual-event-list">${visible.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse im gewählten Zeitraum.</p>'}</section><section class="section annual-error-panel"><div class="annual-error-head"><div><h2>Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div><div id="annual-errors-list"><p class="muted">Fehlerprotokoll wird geladen …</p></div></section>`;
+  app.innerHTML = `${annualHeader()}<section class="section annual-section"><div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(title)}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${inputDate}"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day','week','month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div>${annualView === 'week' ? '<p class="annual-scroll-hint">Kalender seitlich wischen, um alle Tage zu sehen.</p>' : ''}<div class="annual-calendar-viewport" role="region" tabindex="0" aria-label="Ereigniskalender, bei Bedarf seitlich scrollen"><div class="annual-calendar annual-range-calendar ${annualView === 'week' ? 'annual-week-range' : 'annual-day-range'}" style="--annual-cols:${days.length}" role="grid">${days.map((day, i) => `<div class="annual-weekday ${keys[i] === todayKey ? 'is-today' : ''}">${day.toLocaleDateString('de-DE', { weekday: 'short' })}</div>`).join('')}${cells}</div></div><h2 class="annual-list-heading">Ereignisse im gewählten Zeitraum</h2>${visible.length ? `<ul class="annual-event-list">${visible.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse im gewählten Zeitraum.</p>'}</section><section class="section annual-error-panel"><div class="annual-error-head"><div><h2>Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div><div id="annual-errors-list"><p class="muted">Fehlerprotokoll wird geladen …</p></div></section>`;
+  bindAnnualCreateMenu(app);
   app.querySelector('#annual-prev').onclick = () => { monthCursor.setDate(monthCursor.getDate() - (annualView === 'day' ? 1 : 7)); drawCalendar(app, store, setNotice); };
   app.querySelector('#annual-next').onclick = () => { monthCursor.setDate(monthCursor.getDate() + (annualView === 'day' ? 1 : 7)); drawCalendar(app, store, setNotice); };
   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(); drawCalendar(app, store, setNotice); };
@@ -230,15 +246,15 @@ function drawCalendar(app, store, setNotice) {
     cells.push(`<div class="annual-day ${isToday ? 'is-today' : ''}" data-month="${monthCursor.getMonth() + 1}" data-day="${day}"><button type="button" class="annual-day-number annual-date-button" data-annual-date="${dateStr}" aria-label="${day}.${monthCursor.getMonth() + 1}.${monthCursor.getFullYear()} in Tagesansicht öffnen">${day}</button>${events.map(({ event }) => `<button class="annual-event-chip" type="button" ${eventCalendarStyle(event)} data-edit-event="${esc(event.id)}">${esc(event.email_on_date ? `Erinnerung: ${event.title}` : event.title)}</button>`).join('')}</div>`);
   }
   app.innerHTML = `
-    <section class="hero annual-hero"><div><p class="crumbs">Verwaltung</p><h1>Ereignisse</h1><p>Einmalige und jährlich wiederkehrende Ereignisse mit automatischen E-Mail-Erinnerungen.</p></div>
-      <div class="annual-hero-actions"><button type="button" class="btn" id="annual-reminder-new">Erinnerung anlegen</button><button type="button" class="btn btn-primary" id="annual-new">Ereignis anlegen</button></div></section>
+    ${annualHeader()}
     <section class="section annual-section">
       <div class="annual-toolbar"><button type="button" class="btn" id="annual-prev" aria-label="Zurück">‹</button><button type="button" class="btn btn-small" id="annual-today">Heute</button><button type="button" class="btn" id="annual-next" aria-label="Weiter">›</button><h2>${esc(monthName(monthCursor))}</h2><label class="date-pick"><span class="sr-only">Datum wählen</span><input type="date" id="annual-date" class="input" value="${monthCursor.getFullYear()}-${String(monthCursor.getMonth() + 1).padStart(2, '0')}-01"></label><div class="btn-group" role="group" aria-label="Ansicht">${['day', 'week', 'month'].map((v) => `<button type="button" class="btn ${annualView === v ? 'btn-active' : ''}" data-annual-view="${v}" aria-pressed="${annualView === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div></div>
       <p class="hint">Datum auswählen für die Tagesansicht. Doppelklick oder Rechtsklick auf ein freies Datumsfeld legt dort ein Ereignis an.</p>
-      <div class="annual-calendar" role="grid" aria-label="Kalender für ${esc(monthName(monthCursor))}">
+      <p class="annual-scroll-hint">Kalender seitlich wischen, um alle Tage zu sehen.</p>
+      <div class="annual-calendar-viewport" role="region" tabindex="0" aria-label="Ereigniskalender, bei Bedarf seitlich scrollen"><div class="annual-calendar" role="grid" aria-label="Kalender für ${esc(monthName(monthCursor))}">
         ${['Mo','Di','Mi','Do','Fr','Sa','So'].map((day) => `<div class="annual-weekday" role="columnheader">${day}</div>`).join('')}
         ${cells.join('')}
-      </div>
+      </div></div>
       <h2 class="annual-list-heading">Ereignisse im ${esc(monthName(monthCursor))}</h2>
       ${monthEvents.length ? `<ul class="annual-event-list">${monthEvents.map(({ event }) => `<li><button type="button" class="link-btn" data-edit-event="${esc(event.id)}">${esc(eventLabel(event))}</button><span>${event.recipients.length} Empfänger · ${event.active ? 'aktiv' : 'pausiert'}</span></li>`).join('')}</ul>` : '<p class="empty">Keine Ereignisse in diesem Monat.</p>'}
     </section>
@@ -246,6 +262,7 @@ function drawCalendar(app, store, setNotice) {
       <div class="annual-error-head"><div><h2 id="annual-errors-title">Fehlerprotokoll</h2><p class="hint">Hier stehen SMTP-Ablehnungen und Fehler bei Test-, Lifecycle- und Erinnerungsmails.</p></div><button class="btn btn-small" id="annual-errors-refresh" type="button">Aktualisieren</button></div>
       <div id="annual-errors-list" aria-live="polite"><p class="muted">Fehlerprotokoll wird geladen …</p></div>
     </section>`;
+  bindAnnualCreateMenu(app);
   app.querySelector('#annual-prev').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() - 1); drawCalendar(app, store, setNotice); };
   app.querySelector('#annual-next').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() + 1); drawCalendar(app, store, setNotice); };
   app.querySelector('#annual-today').onclick = () => { monthCursor = new Date(new Date().getFullYear(), new Date().getMonth(), 1); drawCalendar(app, store, setNotice); };

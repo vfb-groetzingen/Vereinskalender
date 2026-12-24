@@ -41,6 +41,7 @@ const S = {
   combinedRange: 'week',
   combinedAnchor: new Date(),
   mobileFiltersOpen: false,
+  planMobileFiltersOpen: false,
   hiddenRes: new Set(),
   catFilter: '',
   notice: null,
@@ -720,6 +721,7 @@ function bindMobileDisclosures() {
       const open = panel.classList.toggle('is-mobile-open');
       button.setAttribute('aria-expanded', String(open));
       if (panel.id === 'combined-filter-options') S.mobileFiltersOpen = open;
+      if (panel.id === 'plan-filter-options') S.planMobileFiltersOpen = open;
     };
   });
 }
@@ -829,7 +831,7 @@ function planWeekBoard(range, groups) {
     }).join('');
     return `<div class="week-group-title" role="rowheader">${title}</div>${rows}`;
   }).join('');
-  return `<div class="week-board" role="table" aria-label="Belegungsplan von Montag bis Sonntag">
+  return `<div class="week-board" role="table" tabindex="0" aria-label="Belegungsplan von Montag bis Sonntag, bei Bedarf seitlich scrollen">
     <div class="week-grid-header" role="row">
       <div class="week-resource-head" role="columnheader">Platz / Raum</div>${headers}
     </div>${groupRows || '<p class="empty">Keine Räume oder Plätze vorhanden.</p>'}
@@ -992,6 +994,23 @@ async function renderCombinedPlan() {
 }
 
 // ---------- Belegungsplan ----------
+// Shared header keeps mobile controls identical in all three plan views.
+function planHeader(defaultIntro) {
+  return `<header class="page-head plan-page-head"><div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || defaultIntro)}</p></div>
+    ${isEditor() ? '<button type="button" class="btn btn-primary mobile-disclosure-toggle plan-icon-button" id="plan-new-mobile" aria-label="Neuer Termin" title="Neuer Termin"><span aria-hidden="true">+</span></button>' : ''}
+    <button type="button" class="btn mobile-disclosure-toggle plan-filter-button" data-mobile-toggle="plan-filter-options" aria-controls="plan-filter-options" aria-expanded="${S.planMobileFiltersOpen}">Rubriken</button>
+    <button type="button" class="btn mobile-disclosure-toggle plan-icon-button" data-mobile-toggle="plan-actions" aria-controls="plan-actions" aria-expanded="false" aria-label="Weitere Aktionen" title="Weitere Aktionen"><span aria-hidden="true">⋯</span></button>
+    <div id="plan-actions" class="page-actions plan-actions mobile-disclosure">
+      <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
+      <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
+      <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
+      ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
+      ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
+      ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
+    </div>
+  </header>`;
+}
+
 async function renderPlan() {
   const range = planRange();
   S.bookings = await S.store.getBookings({ from: range.from, to: range.to });
@@ -1000,17 +1019,8 @@ async function renderPlan() {
     const visible = S.resources.filter((r) => !S.hiddenRes.has(r.id));
     const rubriken = S.resources.map((r) => `<li><label class="check"><input type="checkbox" data-res-toggle="${esc(r.id)}" ${S.hiddenRes.has(r.id) ? '' : 'checked'}><span class="chip" style="background:${esc(r.color)}" aria-hidden="true"></span><span>${esc(r.name)}</span></label></li>`).join('');
     app.innerHTML = `
-      <header class="page-head"><div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || 'Monatsübersicht aller Räume und Plätze.')}</p></div>
-        <div class="page-actions">
-          <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
-          <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
-          <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
-          ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
-          ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
-          ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
-        </div>
-      </header>
-      <div class="plan-layout"><aside class="sidebar" aria-label="Filter">
+      ${planHeader('Monatsübersicht aller Räume und Plätze.')}
+      <div class="plan-layout"><aside id="plan-filter-options" class="sidebar plan-filters mobile-disclosure ${S.planMobileFiltersOpen ? 'is-mobile-open' : ''}" aria-label="Filter">
         <section class="filter-box"><h2>Räume und Plätze</h2><div class="filter-actions"><button type="button" class="link-btn" id="show-all">Alle einblenden</button><button type="button" class="link-btn" id="hide-all">Alle ausblenden</button></div><ul class="check-list">${rubriken}</ul></section>
         <section class="filter-box"><h2><label for="cat-filter">Kategorie</label></h2><select id="cat-filter" class="input"><option value="">Alle Kategorien</option>${S.categories.map((c) => `<option value="${esc(c.id)}" ${S.catFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></section>
       </aside><section class="plan-main">
@@ -1029,19 +1039,9 @@ async function renderPlan() {
         <span class="chip" style="background:${esc(r.color)}" aria-hidden="true"></span>
         <span>${esc(r.name)}</span></label></li>`).join('');
     app.innerHTML = `
-      <header class="page-head">
-        <div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || 'Wochenübersicht von Montag bis Sonntag. Farbe am Eintrag = Kategorie.')}</p></div>
-        <div class="page-actions">
-          <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
-          <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
-          <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
-          ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
-          ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
-          ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
-        </div>
-      </header>
+      ${planHeader('Wochenübersicht von Montag bis Sonntag. Farbe am Eintrag = Kategorie.')}
       <div class="plan-layout">
-        <aside class="sidebar" aria-label="Filter">
+        <aside id="plan-filter-options" class="sidebar plan-filters mobile-disclosure ${S.planMobileFiltersOpen ? 'is-mobile-open' : ''}" aria-label="Filter">
           <section class="filter-box">
             <h2>Rubriken</h2>
             <div class="filter-actions"><button type="button" class="link-btn" id="show-all">Alle einblenden</button><button type="button" class="link-btn" id="hide-all">Alle ausblenden</button></div>
@@ -1060,6 +1060,7 @@ async function renderPlan() {
             <p class="range-label" aria-live="polite">${esc(label)}</p>
             <div class="btn-group" role="group" aria-label="Zeitraum">${['day','week','month'].map((v) => `<button type="button" class="btn ${S.planRange === v ? 'btn-active' : ''}" data-prange="${v}" aria-pressed="${S.planRange === v}">${{day:'Tag',week:'Woche',month:'Monat'}[v]}</button>`).join('')}</div>
           </div>
+          <p class="plan-scroll-hint">Plan seitlich wischen, um alle Tage zu sehen.</p>
           ${planWeekBoard(range, groups)}
         </section>
       </div>`;
@@ -1109,19 +1110,9 @@ async function renderPlan() {
       <span>${esc(r.name)}</span></label></li>`).join('');
 
   app.innerHTML = `
-    <header class="page-head">
-      <div><h1>${esc(S.publicContent?.plan_title || 'Belegungsplan')}</h1><p class="muted">${esc(S.publicContent?.plan_intro || 'Plätze und Räume nach Datum und Uhrzeit. Farbe = Rubrik, linker Rand = Kategorie.')}</p></div>
-      <div class="page-actions">
-        <a class="btn btn-ghost" href="${BASE}/belegungsplan/gesamt" data-link="/belegungsplan/gesamt">Gesamtplan</a>
-          <button type="button" class="btn btn-ghost" data-export-target="all">Kalender exportieren</button>
-          <button type="button" class="btn btn-ghost" data-print-view>Drucken / als PDF speichern</button>
-        ${isEditor() ? '<button type="button" class="btn" id="btn-import-plan">Spiele importieren</button>' : ''}
-        ${S.store.isAdmin() ? '<button type="button" class="btn btn-danger" data-bulk-delete>Mehrere löschen</button>' : ''}
-        ${isEditor() ? '<button type="button" class="btn btn-primary" id="btn-new-plan">Neuer Termin</button>' : ''}
-      </div>
-    </header>
+    ${planHeader('Plätze und Räume nach Datum und Uhrzeit. Farbe = Rubrik, linker Rand = Kategorie.')}
     <div class="plan-layout">
-      <aside class="sidebar" aria-label="Filter">
+      <aside id="plan-filter-options" class="sidebar plan-filters mobile-disclosure ${S.planMobileFiltersOpen ? 'is-mobile-open' : ''}" aria-label="Filter">
         <section class="filter-box">
           <h2>Rubriken</h2>
           <div class="filter-actions"><button type="button" class="link-btn" id="show-all">Alle einblenden</button><button type="button" class="link-btn" id="hide-all">Alle ausblenden</button></div>
@@ -1162,6 +1153,7 @@ async function renderPlan() {
 }
 
 function bindPlan() {
+  bindMobileDisclosures();
   const shift = (n) => {
     if (S.planRange === 'month') S.planAnchor = new Date(S.planAnchor.getFullYear(), S.planAnchor.getMonth() + n, 1);
     else S.planAnchor = L.addDays(S.planAnchor, (S.planRange === 'day' ? 1 : 7) * n);
@@ -1206,6 +1198,7 @@ function bindPlan() {
   }));
   const ib = $('#btn-import-plan'); if (ib) ib.onclick = () => openImport(null);
   const nb = $('#btn-new-plan'); if (nb) nb.onclick = () => openBookingForm({ resource_id: S.resources[0]?.id, date: S.planAnchor });
+  const mobileNew = $('#plan-new-mobile'); if (mobileNew) mobileNew.onclick = () => nb?.click();
 }
 
 // ---------- Dialoge ----------
